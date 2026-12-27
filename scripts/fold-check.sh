@@ -9,12 +9,25 @@ tests=$3
 app=io.github.soezlife7.schedulelist
 mkdir -p "$out"
 
+# 에뮬레이터 속도가 매번 다르므로 정해진 시간을 쉬지 않고, 문구가 나올 때까지 최대 60초 기다린다.
 check() {
-  sleep 5
+  local deadline=$((SECONDS + 60))
+  while true; do
+    adb shell "rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml" || true
+    adb exec-out cat /sdcard/ui.xml > "$out/$1.xml"
+    if grep -q "$2" "$out/$1.xml"; then break; fi
+    # 무엇이 화면을 가렸는지 빌드 기록만으로 알 수 있게 남긴다.
+    echo "$1: '$2' 문구를 기다리는 중. 지금 화면의 문구:"
+    { grep -oE ' text="[^"]+"' "$out/$1.xml" || echo "(없음)"; } | head -20
+    if ((SECONDS >= deadline)); then
+      adb exec-out screencap -p > "$out/$1.png"
+      adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
+      adb logcat -d -b crash
+      exit 1
+    fi
+    sleep 2
+  done
   adb exec-out screencap -p > "$out/$1.png"
-  adb shell uiautomator dump /sdcard/ui.xml > /dev/null
-  adb exec-out cat /sdcard/ui.xml > "$out/$1.xml"
-  grep -q "$2" "$out/$1.xml" || { echo "$1: '$2' 문구가 화면에 없습니다"; adb logcat -d -b crash; exit 1; }
 }
 
 adb install -r "$apk"
