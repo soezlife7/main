@@ -22,6 +22,19 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
+      # 이 비밀 값이 있으면 모든 빌드의 서명이 같아져 앱을 지우지 않고 업데이트할 수 있다.
+      # 기본 디버그 키 자리에 두므로 Gradle 설정은 필요 없다.
+      - name: Use fixed signing key
+        env:
+          KEYSTORE: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::notice::DEBUG_KEYSTORE_BASE64가 없어 이번 빌드에서만 쓰는 키로 서명합니다."
+            exit 0
+          fi
+          mkdir -p ~/.android
+          printf '%s' "$KEYSTORE" | base64 -di > ~/.android/debug.keystore
+          keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
       - run: ./gradlew --continue testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
       - uses: actions/upload-artifact@v7
         with:
@@ -70,3 +83,30 @@ jobs:
         with:
           name: fold-screenshots
           path: screenshots
+
+  # 휴대폰에서 GitHub에 로그인하지 않고 받을 수 있게 브랜치마다 시험용 릴리스를 하나 두고 APK를 바꿔 넣는다.
+  publish-test-apk:
+    needs: fold-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BRANCH: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: schedule-list-apk
+          path: apk
+      - run: |
+          tag="test-${BRANCH//\//-}"
+          notes="시험용 APK입니다. 브랜치 $BRANCH, 커밋 $GITHUB_SHA, 빌드 $GITHUB_RUN_NUMBER"
+          mv apk/app-debug.apk schedule-list.apk
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release edit "$tag" --notes "$notes"
+          else
+            gh release create "$tag" --prerelease --title "시험용 APK ($BRANCH)" --notes "$notes"
+          fi
+          gh release upload "$tag" schedule-list.apk --clobber

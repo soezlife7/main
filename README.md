@@ -16,9 +16,9 @@
 
 ## APK 받기
 
-푸시할 때마다 GitHub Actions의 **Android** 작업이 APK를 만듭니다. 성공한 실행 화면 아래 Artifacts에서 `schedule-list-apk`를 받아 압축을 풀면 `app-debug.apk`가 있습니다.
+푸시할 때마다 GitHub Actions의 **Android** 작업이 APK를 만들고, 테스트를 통과하면 [Releases](https://github.com/soezlife7/main/releases)에 올립니다. 로그인하지 않아도 휴대폰에서 `schedule-list.apk`를 받을 수 있습니다. 릴리스는 브랜치마다 하나씩이고 항상 최신 빌드로 바뀝니다.
 
-지금은 빌드마다 서명이 달라서, 새 APK를 설치하려면 이전 앱을 먼저 지워야 합니다.
+Actions secret `DEBUG_KEYSTORE_BASE64`가 있으면 모든 APK를 같은 키로 서명합니다. 없으면 빌드마다 서명이 달라서, 새 APK를 설치하려면 이전 앱을 먼저 지워야 합니다. 키를 저장소에 올리지 않습니다.
 
 ## 직접 빌드하기
 
