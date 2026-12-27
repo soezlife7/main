@@ -1,0 +1,12 @@
+.gradle/
+.kotlin/
+build/
+.idea/
+*.iml
+local.properties
+.DS_Store
+# 비밀 값은 공개 저장소에 올리지 않는다
+*.jks
+*.keystore
+keystore.properties
+.env
