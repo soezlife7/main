@@ -5,6 +5,7 @@ set -euo pipefail
 
 apk=$1
 out=$2
+tests=$3
 app=io.github.soezlife7.schedulelist
 mkdir -p "$out"
 
@@ -29,3 +30,9 @@ check unfolded "왼쪽에서 일정을 고르면"
 
 # 화면을 펼치는 동안 앱이 죽었다가 다시 열리지 않았는지 본다.
 test "$pid" = "$(adb shell pidof "$app")"
+
+# 토큰 암호화와 위젯 모양은 안드로이드에서만 확인할 수 있다.
+adb install -r "$tests"
+adb shell am instrument -w "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/device-tests.txt"
+adb pull "/sdcard/Android/data/$app/files/." "$out/" || true
+grep -q "^OK (" "$out/device-tests.txt" || { adb logcat -d -b crash; exit 1; }
