@@ -41,6 +41,7 @@ class NotionClientTest {
           "상태":{"type":"status","status":{"name":"진행 중"}},
           "일정":{"type":"date","date":$date},
           "우선순위":{"type":"select","select":{"name":"높음"}},
+          "단계":{"type":"select","select":{"name":"가짜 단계"}},
           "메모":{"type":"rich_text","rich_text":[{"plain_text":"가짜 "},{"plain_text":"메모"}]},
           "사업":{"type":"formula","formula":{"type":"string","string":"가짜 사업"}}}}"""
 
@@ -62,6 +63,7 @@ class NotionClientTest {
         assertEquals(ScheduleStatus.IN_PROGRESS, item.status)
         assertEquals("높음", item.priority)
         assertEquals("가짜 사업", item.project)
+        assertEquals("가짜 단계", item.step)
         assertEquals("가짜 메모", item.memo)
     }
 

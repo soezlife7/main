@@ -41,6 +41,8 @@ data class ScheduleItem(
     val memo: String = "",
     /** 노션의 "사업" 수식 값. 화면에만 쓰고 앱에서 바꾸지 않는다. */
     val project: String? = null,
+    /** 노션의 "단계" */
+    val step: String? = null,
 ) {
     val isDone: Boolean get() = status == ScheduleStatus.DONE
 

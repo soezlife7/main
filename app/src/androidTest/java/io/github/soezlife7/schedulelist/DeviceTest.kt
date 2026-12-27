@@ -9,6 +9,8 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.preferencesOf
 import androidx.glance.ExperimentalGlanceApi
 import androidx.glance.appwidget.compose
 import androidx.test.core.app.ActivityScenario
@@ -16,9 +18,11 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.soezlife7.schedulelist.schedule.ScheduleItem
 import io.github.soezlife7.schedulelist.schedule.ScheduleStatus
+import io.github.soezlife7.schedulelist.schedule.ScheduleTab
 import io.github.soezlife7.schedulelist.settings.EncryptedConnectionStore
 import io.github.soezlife7.schedulelist.settings.NotionConnection
 import io.github.soezlife7.schedulelist.widget.ScheduleWidget
+import io.github.soezlife7.schedulelist.widget.SelectedTab
 import io.github.soezlife7.schedulelist.widget.WidgetContent
 import java.io.File
 import java.net.HttpURLConnection
@@ -62,26 +66,39 @@ class DeviceTest {
         assertEquals("PATCH", connection.requestMethod)
     }
 
-    @Test
-    fun widgetShowsSectionsAndHidesDone() {
-        val today = LocalDate.now()
-        val texts = render(
-            "widget",
-            WidgetContent(
-                connected = true,
-                items = listOf(
-                    ScheduleItem("1", "예시: 도서관 책 반납", start = today.minusDays(9)),
-                    ScheduleItem("2", "예시: 화분 물 주기", start = today),
-                    ScheduleItem("3", "예시: 새 요리 배우기"),
-                    ScheduleItem("4", "예시: 끝낸 일", ScheduleStatus.DONE, start = today),
-                    ScheduleItem("5", "예시: 다음 달 일정", start = today.plusDays(30)),
-                ),
+    private val sample = LocalDate.now().let { today ->
+        WidgetContent(
+            connected = true,
+            items = listOf(
+                ScheduleItem("1", "예시: 도서관 책 반납", start = today.minusDays(9), priority = "높음", step = "예시 단계"),
+                ScheduleItem("2", "예시: 화분 물 주기", ScheduleStatus.IN_PROGRESS, today, project = "예시 사업"),
+                ScheduleItem("3", "예시: 새 요리 배우기", ScheduleStatus.WAITING),
+                ScheduleItem("4", "예시: 끝낸 일", ScheduleStatus.DONE, start = today),
+                ScheduleItem("5", "예시: 다음 달 일정", start = today.plusDays(30)),
             ),
         )
-        listOf("지연 1", "이번 주 1", "날짜 없음 1", "예시: 도서관 책 반납", "예시: 화분 물 주기", "예시: 새 요리 배우기")
+    }
+
+    @Test
+    fun widgetStartsOnThisWeek() {
+        val texts = render("widget", sample)
+        listOf("이번 주 1", "지연 1", "날짜 없음 1", "예시: 화분 물 주기", "예시: 끝낸 일", "진행 중 · 예시 사업")
             .forEach { assertTrue("$it 이(가) 없음: $texts", it in texts) }
-        assertFalse("예시: 끝낸 일" in texts)
+        assertFalse("예시: 도서관 책 반납" in texts)
         assertFalse("예시: 다음 달 일정" in texts)
+    }
+
+    @Test
+    fun widgetShowsOverdueTab() {
+        val texts = render("widget-overdue", sample, ScheduleTab.OVERDUE)
+        listOf("예시: 도서관 책 반납", "9일 지남", "높음", "예시 단계")
+            .forEach { assertTrue("$it 이(가) 없음: $texts", it in texts) }
+        assertFalse("예시: 화분 물 주기" in texts)
+    }
+
+    @Test
+    fun widgetShowsNoDateTab() {
+        assertTrue("예시: 새 요리 배우기" in render("widget-no-date", sample, ScheduleTab.NO_DATE))
     }
 
     @Test
@@ -91,9 +108,13 @@ class DeviceTest {
     }
 
     @OptIn(ExperimentalGlanceApi::class)
-    private fun render(name: String, content: WidgetContent): List<String> {
+    private fun render(name: String, content: WidgetContent, tab: ScheduleTab? = null): List<String> {
         val views = runBlocking {
-            ScheduleWidget { flowOf(content) }.compose(context, size = DpSize(340.dp, 420.dp))
+            ScheduleWidget { flowOf(content) }.compose(
+                context,
+                size = DpSize(340.dp, 420.dp),
+                state = if (tab == null) emptyPreferences() else preferencesOf(SelectedTab to tab.name),
+            )
         }
         val texts = mutableListOf<String>()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->

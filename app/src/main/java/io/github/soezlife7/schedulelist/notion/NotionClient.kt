@@ -31,6 +31,7 @@ object Props {
     const val DATE = "일정"
     const val PRIORITY = "우선순위"
     const val PROJECT = "사업"
+    const val STEP = "단계"
     const val MEMO = "메모"
 
     /** 이 이름과 유형을 모두 가진 데이터베이스만 일정 데이터베이스로 본다. */
@@ -221,6 +222,7 @@ class NotionClient(
             priority = (value(Props.PRIORITY, "select") as? JsonObject)?.string("name"),
             memo = richText(value(Props.MEMO, "rich_text")),
             project = (value(Props.PROJECT, "formula") as? JsonObject)?.string("string"),
+            step = (value(Props.STEP, "select") as? JsonObject)?.string("name"),
         )
     }
 

@@ -267,6 +267,7 @@ private fun ScheduleDetail(item: ScheduleItem, modifier: Modifier = Modifier) {
         DetailField(R.string.label_status, item.status.label)
         DetailField(R.string.label_date, item.dateText())
         item.project?.let { DetailField(R.string.label_project, it) }
+        item.step?.let { DetailField(R.string.label_step, it) }
         item.priority?.let { DetailField(R.string.label_priority, it) }
         if (item.memo.isNotBlank()) DetailField(R.string.label_memo, item.memo)
     }

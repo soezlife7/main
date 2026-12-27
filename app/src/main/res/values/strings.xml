@@ -14,6 +14,7 @@
     <string name="label_memo">메모</string>
     <string name="select_item">왼쪽에서 일정을 고르면 자세한 내용이 여기에 보입니다.</string>
     <string name="back">뒤로</string>
+    <string name="label_step">단계</string>
     <string name="label_project">사업</string>
     <string name="refresh">새로고침</string>
     <string name="add">일정 추가</string>
@@ -43,5 +44,9 @@
     <string name="disconnect_pending">아직 노션에 보내지 못한 체크 %1$d개도 함께 지워집니다.</string>
     <string name="widget_description">지연, 이번 주, 날짜 없는 일정을 보고 바로 체크합니다.</string>
     <string name="widget_connect">눌러서 노션을 연결하세요.</string>
-    <string name="widget_empty">남은 일정이 없습니다.</string>
+    <string name="widget_empty">여기에는 일정이 없습니다.</string>
+    <string name="widget_late">%1$d일 지남</string>
+    <string name="widget_until">%1$s까지</string>
+    <string name="widget_mark_done">%1$s 완료로 표시</string>
+    <string name="widget_undo_done">%1$s 완료 취소</string>
 </resources>
