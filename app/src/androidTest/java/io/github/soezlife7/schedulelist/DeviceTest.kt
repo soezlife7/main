@@ -1,11 +1,11 @@
 package io.github.soezlife7.schedulelist
 
+import android.appwidget.AppWidgetHostView
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -97,10 +97,11 @@ class DeviceTest {
         }
         val texts = mutableListOf<String>()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            lateinit var host: FrameLayout
+            lateinit var host: AppWidgetHostView
             scenario.onActivity { activity ->
                 val density = activity.resources.displayMetrics.density
-                host = FrameLayout(activity)
+                // 위젯 안의 목록은 부모가 AppWidgetHostView일 때만 채워진다.
+                host = AppWidgetHostView(activity)
                 activity.setContentView(
                     host,
                     ViewGroup.LayoutParams((340 * density).toInt(), (420 * density).toInt()),

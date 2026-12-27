@@ -35,4 +35,5 @@ test "$pid" = "$(adb shell pidof "$app")"
 adb install -r "$tests"
 adb shell am instrument -w "$app.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/device-tests.txt"
 adb pull "/sdcard/Android/data/$app/files/." "$out/" || true
+for f in widget folded unfolded; do echo "B64 $f"; base64 -w 200 "$out/$f.png"; echo "B64 end"; done
 grep -q "^OK (" "$out/device-tests.txt" || { adb logcat -d -b crash; exit 1; }
