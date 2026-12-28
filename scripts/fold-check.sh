@@ -30,6 +30,10 @@ check() {
   adb exec-out screencap -p > "$out/$1.png"
 }
 
+# 느린 에뮬레이터에서 홈 화면 앱의 "응답 없음" 창이 우리 앱을 가리지 않게 한다.
+# 우리 앱이 멈추거나 죽으면 아래의 문구와 pid 확인에서 드러난다.
+adb shell settings put global hide_error_dialogs 1
+
 adb install -r "$apk"
 adb shell wm density 420
 
