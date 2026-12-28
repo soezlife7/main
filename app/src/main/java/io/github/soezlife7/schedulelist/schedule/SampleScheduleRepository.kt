@@ -1,6 +1,7 @@
 package io.github.soezlife7.schedulelist.schedule
 
 import java.time.LocalDate
+import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -11,33 +12,31 @@ class SampleScheduleRepository(today: LocalDate = LocalDate.now()) : ScheduleRep
 
     override val items: Flow<List<ScheduleItem>> = state
 
-    override suspend fun setDone(id: String, done: Boolean) {
-        state.update { items ->
-            items.map { item ->
-                if (item.id != id) {
-                    item
-                } else {
-                    item.copy(status = if (done) ScheduleStatus.DONE else ScheduleStatus.TODO)
-                }
-            }
-        }
+    override suspend fun setDone(id: String, done: Boolean) =
+        setStatus(id, if (done) ScheduleStatus.DONE else ScheduleStatus.TODO)
+
+    override suspend fun setStatus(id: String, status: ScheduleStatus) = change(id) { it.copy(status = status) }
+
+    override suspend fun setPriority(id: String, priority: String?) = change(id) { it.copy(priority = priority) }
+
+    override suspend fun add(new: NewSchedule): ScheduleItem {
+        val item = ScheduleItem(
+            id = "sample-${UUID.randomUUID()}",
+            title = new.title.trim(),
+            start = new.start,
+            end = new.end,
+            priority = new.priority,
+        )
+        state.update { it + item }
+        return item
     }
 
-    override suspend fun add(new: NewSchedule) {
-        state.update { items ->
-            items + ScheduleItem(
-                id = "sample-${items.size + 1}",
-                title = new.title.trim(),
-                start = new.start,
-                end = new.end,
-                priority = new.priority,
-            )
-        }
-    }
+    private fun change(id: String, change: (ScheduleItem) -> ScheduleItem) =
+        state.update { items -> items.map { if (it.id == id) change(it) else it } }
 }
 
 private fun sampleItems(today: LocalDate) = listOf(
-    ScheduleItem("1", "예시: 도서관 책 반납", start = today.minusDays(3), priority = "높음"),
+    ScheduleItem("1", "예시: 도서관 책 반납", start = today.minusDays(3), priority = "높음", step = "예시 단계"),
     ScheduleItem(
         id = "2",
         title = "예시: 여행 짐 싸기",
@@ -46,7 +45,7 @@ private fun sampleItems(today: LocalDate) = listOf(
         end = today,
         memo = "충전기와 우산 챙기기",
     ),
-    ScheduleItem("3", "예시: 화분 물 주기", start = today, priority = "보통"),
+    ScheduleItem("3", "예시: 화분 물 주기", start = today, priority = "높음", project = "예시 사업", step = "예시 단계", assignee = "김예시"),
     ScheduleItem("4", "예시: 자전거 점검", ScheduleStatus.WAITING, start = today.plusDays(9)),
     ScheduleItem(
         id = "5",

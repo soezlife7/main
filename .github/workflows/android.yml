@@ -100,13 +100,18 @@ jobs:
         with:
           name: schedule-list-apk
           path: apk
+      - uses: actions/download-artifact@v8
+        with:
+          name: fold-screenshots
+          path: screenshots
       - run: |
           tag="test-${BRANCH//\//-}"
           notes="시험용 APK입니다. 브랜치 $BRANCH, 커밋 $GITHUB_SHA, 빌드 $GITHUB_RUN_NUMBER"
           mv apk/app-debug.apk schedule-list.apk
+          (cd screenshots && zip -qr ../screenshots.zip . -i '*.png')
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release edit "$tag" --notes "$notes"
           else
             gh release create "$tag" --prerelease --title "시험용 APK ($BRANCH)" --notes "$notes"
           fi
-          gh release upload "$tag" schedule-list.apk --clobber
+          gh release upload "$tag" schedule-list.apk screenshots.zip --clobber

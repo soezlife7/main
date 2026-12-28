@@ -33,6 +33,7 @@ object Props {
     const val PROJECT = "사업"
     const val STEP = "단계"
     const val MEMO = "메모"
+    const val ASSIGNEE = "담당"
 
     /** 이 이름과 유형을 모두 가진 데이터베이스만 일정 데이터베이스로 본다. */
     val REQUIRED = mapOf(TITLE to "title", DONE to "checkbox", STATUS to "status", DATE to "date")
@@ -93,6 +94,13 @@ class NotionClient(
         })
     }
 
+    /** null이면 우선순위를 비운다. */
+    fun setPriority(pageId: String, priority: String?) {
+        request("PATCH", "pages/$pageId", buildJsonObject {
+            putJsonObject("properties") { putPriority(priority) }
+        })
+    }
+
     fun add(sourceId: String, new: NewSchedule): ScheduleItem {
         require(new.isValid) { "할 일 이름이나 날짜가 올바르지 않습니다." }
         val created = request("POST", "pages", buildJsonObject {
@@ -116,9 +124,7 @@ class NotionClient(
                         }
                     }
                 }
-                if (new.priority != null) {
-                    putJsonObject(Props.PRIORITY) { putJsonObject("select") { put("name", new.priority) } }
-                }
+                if (new.priority != null) putPriority(new.priority)
             }
         }, retryServerErrors = false)
         return toItem(created)
@@ -126,6 +132,12 @@ class NotionClient(
 
     private fun JsonObjectBuilder.putStatus(status: ScheduleStatus) {
         putJsonObject(Props.STATUS) { putJsonObject("status") { put("name", status.label) } }
+    }
+
+    private fun JsonObjectBuilder.putPriority(priority: String?) {
+        putJsonObject(Props.PRIORITY) {
+            if (priority == null) put("select", JsonNull) else putJsonObject("select") { put("name", priority) }
+        }
     }
 
     private fun looksLikeSchedule(source: JsonObject): Boolean {
@@ -223,6 +235,7 @@ class NotionClient(
             memo = richText(value(Props.MEMO, "rich_text")),
             project = (value(Props.PROJECT, "formula") as? JsonObject)?.string("string"),
             step = (value(Props.STEP, "select") as? JsonObject)?.string("name"),
+            assignee = richText(value(Props.ASSIGNEE, "rich_text")).ifBlank { null },
         )
     }
 

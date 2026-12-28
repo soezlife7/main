@@ -1,23 +1,31 @@
 package io.github.soezlife7.schedulelist.schedule
 
+import java.io.Serializable
 import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 
 interface ScheduleRepository {
     val items: Flow<List<ScheduleItem>>
 
+    /** 완료를 풀면 완료하기 전의 상태로 돌아간다. */
     suspend fun setDone(id: String, done: Boolean)
 
+    suspend fun setStatus(id: String, status: ScheduleStatus)
+
+    /** null이면 우선순위를 비운다. */
+    suspend fun setPriority(id: String, priority: String?)
+
     /** 저장이 확인된 뒤에 돌아온다. 실패하면 예외를 던진다. */
-    suspend fun add(new: NewSchedule)
+    suspend fun add(new: NewSchedule): ScheduleItem
 }
 
+/** 접거나 펼칠 때 입력하던 내용을 저장해야 해서 Serializable이다. */
 data class NewSchedule(
     val title: String,
     val start: LocalDate? = null,
     val end: LocalDate? = null,
     val priority: String? = null,
-) {
+) : Serializable {
     val isValid: Boolean
         get() = title.isNotBlank() && (end == null || (start != null && end >= start))
 }

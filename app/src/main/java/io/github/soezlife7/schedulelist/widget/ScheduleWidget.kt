@@ -51,17 +51,21 @@ import androidx.glance.text.TextDecoration
 import androidx.glance.text.TextStyle
 import io.github.soezlife7.schedulelist.MainActivity
 import io.github.soezlife7.schedulelist.R
-import io.github.soezlife7.schedulelist.schedule.Priorities
 import io.github.soezlife7.schedulelist.schedule.ScheduleItem
-import io.github.soezlife7.schedulelist.schedule.ScheduleStatus
 import io.github.soezlife7.schedulelist.schedule.ScheduleTab
 import io.github.soezlife7.schedulelist.schedule.daysLate
 import io.github.soezlife7.schedulelist.schedule.itemsIn
 import io.github.soezlife7.schedulelist.scheduleApp
+import io.github.soezlife7.schedulelist.ui.DarkPalette
+import io.github.soezlife7.schedulelist.ui.DayFormat
+import io.github.soezlife7.schedulelist.ui.HighPriority
+import io.github.soezlife7.schedulelist.ui.LightPalette
+import io.github.soezlife7.schedulelist.ui.Palette
+import io.github.soezlife7.schedulelist.ui.TabTitles
+import io.github.soezlife7.schedulelist.ui.WeekdayFormat
+import io.github.soezlife7.schedulelist.ui.metaText
 import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 
@@ -124,17 +128,19 @@ class SelectTabAction : ActionCallback {
     }
 }
 
-/** 고른 시안의 색. 어두운 화면 색은 시안에 없어 밝은 색을 뒤집어 정했다. */
+/** 앱과 같은 색을 쓴다. 시안에서 위젯은 흰 바탕이고 탭 바탕은 앱보다 밝다. */
 private object WidgetColors {
-    val background = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF1C1D21))
-    val ink = ColorProvider(day = Color(0xFF17181C), night = Color(0xFFF1F1EE))
-    val onInk = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF17181C))
-    val muted = ColorProvider(day = Color(0xFF5C5D63), night = Color(0xFFB4B5BB))
-    val track = ColorProvider(day = Color(0xFFF4F4F1), night = Color(0xFF2B2C31))
-    val divider = ColorProvider(day = Color(0xFFE2E2DD), night = Color(0xFF3A3B41))
-    val late = ColorProvider(day = Color(0xFFC3251A), night = Color(0xFFFFB4A9))
-    val onLate = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF690005))
-    val saturday = ColorProvider(day = Color(0xFF1D4FC4), night = Color(0xFFAFC6FF))
+    private fun color(pick: (Palette) -> Color) = ColorProvider(day = pick(LightPalette), night = pick(DarkPalette))
+
+    val background = color { it.surface }
+    val ink = color { it.ink }
+    val onInk = color { it.onInk }
+    val muted = color { it.muted }
+    val track = color { it.widgetTrack }
+    val divider = color { it.divider }
+    val late = color { it.late }
+    val onLate = color { it.onLate }
+    val saturday = color { it.saturday }
 }
 
 @Composable
@@ -198,12 +204,6 @@ private fun Header(today: LocalDate, canAdd: Boolean) {
         }
     }
 }
-
-private val TabTitles = listOf(
-    ScheduleTab.THIS_WEEK to R.string.section_this_week,
-    ScheduleTab.OVERDUE to R.string.section_overdue,
-    ScheduleTab.NO_DATE to R.string.section_no_date,
-)
 
 @Composable
 private fun Tabs(items: List<ScheduleItem>, selected: ScheduleTab, today: LocalDate) {
@@ -306,7 +306,7 @@ private fun DayColumn(day: LocalDate?) {
             text = day?.dayOfMonth?.toString() ?: "–",
             style = TextStyle(color = color, fontSize = 20.sp, fontWeight = FontWeight.Bold),
         )
-        if (day != null) Text(day.format(Weekday), style = TextStyle(color = color, fontSize = 13.sp))
+        if (day != null) Text(day.format(WeekdayFormat), style = TextStyle(color = color, fontSize = 13.sp))
     }
 }
 
@@ -314,13 +314,7 @@ private fun DayColumn(day: LocalDate?) {
 private fun Details(item: ScheduleItem, today: LocalDate) {
     val context = LocalContext.current
     val daysLate = if (item.isDone) 0 else item.daysLate(today)
-    val until = item.end?.takeIf { it != item.start && daysLate == 0 }
-    val meta = listOfNotNull(
-        until?.let { context.getString(R.string.widget_until, it.format(DayFormat)) },
-        item.status.label.takeIf { item.status != ScheduleStatus.TODO },
-        item.step,
-        item.project,
-    ).joinToString(" · ").ifEmpty { item.status.label }
+    val meta = item.metaText(context.resources, today)
 
     Row(GlanceModifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         if (daysLate > 0) {
@@ -351,7 +345,3 @@ private fun Details(item: ScheduleItem, today: LocalDate) {
         Text(meta, maxLines = 1, style = TextStyle(color = WidgetColors.muted, fontSize = 13.sp))
     }
 }
-
-private val HighPriority = Priorities.first()
-private val DayFormat = DateTimeFormatter.ofPattern("M월 d일 E", Locale.KOREAN)
-private val Weekday = DateTimeFormatter.ofPattern("E", Locale.KOREAN)

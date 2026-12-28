@@ -2,124 +2,85 @@ package io.github.soezlife7.schedulelist.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.soezlife7.schedulelist.R
 
 @Composable
-fun ConnectScreen(viewModel: ScheduleViewModel, onClose: () -> Unit) {
+fun ConnectScreen(viewModel: ScheduleViewModel, onClose: () -> Unit, modifier: Modifier = Modifier) {
     val connection by viewModel.connection.collectAsStateWithLifecycle()
     val sync by viewModel.syncState.collectAsStateWithLifecycle()
-    val close = {
-        viewModel.clearForm()
-        onClose()
-    }
 
-    FormPage(title = stringResource(R.string.connect), onClose = close) {
-        connection?.let { current ->
-            Text(
-                stringResource(R.string.connect_current, current.sourceTitle),
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(stringResource(R.string.disconnect_help))
-            if (sync.pending.isNotEmpty()) {
-                FormMessage(stringResource(R.string.disconnect_pending, sync.pending.size))
+    Column(
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, bottom = 16.dp)
+            .widthIn(max = 560.dp),
+    ) {
+        BackButton(onClose)
+        PageTitle(stringResource(R.string.connect))
+        val current = connection
+        if (current != null) {
+            Body(stringResource(R.string.connect_current, current.sourceTitle), FontWeight.SemiBold)
+            Body(stringResource(R.string.disconnect_help))
+            if (sync.unsentIds.isNotEmpty()) {
+                FormMessage(stringResource(R.string.disconnect_pending, sync.unsentIds.size))
             }
-            OutlinedButton(onClick = viewModel::disconnect, enabled = !viewModel.busy) {
-                Text(stringResource(R.string.disconnect))
-            }
-            return@FormPage
-        }
-
-        Text(stringResource(R.string.connect_help))
-        OutlinedTextField(
-            value = viewModel.tokenInput,
-            onValueChange = { viewModel.tokenInput = it },
-            label = { Text(stringResource(R.string.connect_token)) },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            // 비밀번호 키보드는 입력한 내용을 학습하거나 추천하지 않는다.
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        FormMessage(viewModel.message)
-        if (viewModel.sources.isEmpty()) {
-            Button(
-                onClick = { viewModel.findSources(onConnected = close) },
-                enabled = viewModel.tokenInput.isNotBlank() && !viewModel.busy,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(if (viewModel.busy) R.string.connect_finding else R.string.connect_find))
-            }
+            SecondaryButton(stringResource(R.string.disconnect), !viewModel.busy, viewModel::disconnect)
         } else {
-            Text(stringResource(R.string.connect_choose))
-            viewModel.sources.forEach { source ->
-                OutlinedButton(
-                    onClick = { viewModel.choose(source, onConnected = close) },
-                    enabled = !viewModel.busy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(source.title) }
+            Body(stringResource(R.string.connect_help))
+            InputField(
+                label = stringResource(R.string.connect_token),
+                value = viewModel.tokenInput,
+                onValueChange = { viewModel.tokenInput = it },
+                placeholder = stringResource(R.string.connect_token),
+                visualTransformation = PasswordVisualTransformation(),
+                // 비밀번호 키보드는 입력한 내용을 학습하거나 추천하지 않는다.
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
+            )
+            FormMessage(viewModel.message)
+            if (viewModel.sources.isEmpty()) {
+                PrimaryButton(
+                    text = stringResource(if (viewModel.busy) R.string.connect_finding else R.string.connect_find),
+                    onClick = { viewModel.findSources(onConnected = onClose) },
+                    enabled = viewModel.tokenInput.isNotBlank() && !viewModel.busy,
+                )
+            } else {
+                Body(stringResource(R.string.connect_choose))
+                viewModel.sources.forEach { source ->
+                    SecondaryButton(source.title, !viewModel.busy) { viewModel.choose(source, onConnected = onClose) }
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FormPage(title: String, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(title) },
-                navigationIcon = {
-                    IconButton(onClick = onClose) {
-                        Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.back))
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp)
-                .widthIn(max = 560.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            content = content,
-        )
-    }
+private fun Body(text: String, weight: FontWeight = FontWeight.Normal) {
+    Text(text, color = palette.ink, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = weight)
 }
 
 @Composable
-fun FormMessage(text: String?) {
-    if (text != null) Text(text, color = MaterialTheme.colorScheme.error)
+private fun SecondaryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
+        Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    }
 }

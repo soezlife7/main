@@ -24,12 +24,22 @@ data class SyncState(
     val items: List<ScheduleItem> = emptyList(),
     /** 아직 노션에 보내지 못한 상태. 화면에는 이미 반영해서 보여준다. */
     val pending: Map<String, ScheduleStatus> = emptyMap(),
+    /** 아직 노션에 보내지 못한 우선순위. null은 비운다는 뜻이다. */
+    val pendingPriority: Map<String, String?> = emptyMap(),
     val completed: Map<String, Completed> = emptyMap(),
     val syncedAt: Long? = null,
     val error: String? = null,
 ) {
     val visibleItems: List<ScheduleItem>
-        get() = items.map { item -> pending[item.id]?.let { item.copy(status = it) } ?: item }
+        get() = items.map { item ->
+            item.copy(
+                status = pending[item.id] ?: item.status,
+                priority = if (item.id in pendingPriority) pendingPriority[item.id] else item.priority,
+            )
+        }
+
+    /** 아직 노션에 보내지 못한 변경이 있는 일정 */
+    val unsentIds: Set<String> get() = pending.keys + pendingPriority.keys
 }
 
 class SyncStateFile(private val file: File) {

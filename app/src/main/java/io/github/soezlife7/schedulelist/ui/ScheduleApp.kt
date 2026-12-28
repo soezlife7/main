@@ -1,65 +1,66 @@
 package io.github.soezlife7.schedulelist.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.annotation.StringRes
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.SnackbarData
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.soezlife7.schedulelist.R
+import io.github.soezlife7.schedulelist.notion.SyncState
 import io.github.soezlife7.schedulelist.schedule.ScheduleItem
-import io.github.soezlife7.schedulelist.schedule.ScheduleSection
-import io.github.soezlife7.schedulelist.schedule.groupBySection
+import io.github.soezlife7.schedulelist.schedule.ScheduleTab
+import io.github.soezlife7.schedulelist.schedule.homeTab
+import io.github.soezlife7.schedulelist.schedule.itemsAfterThisWeek
+import io.github.soezlife7.schedulelist.schedule.itemsIn
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** 이 너비부터 목록과 상세를 나란히 보여준다. 폴드7의 접은 화면은 이보다 좁고 펼친 화면은 넓다. */
 private val TwoPaneMinWidth = 600.dp
 
-private enum class Page { LIST, ADD, CONNECT }
+/** 시안의 펼친 화면에서 목록이 차지하는 너비 */
+private val ListPaneMaxWidth = 371.dp
 
 @Composable
 fun ScheduleApp(
@@ -70,253 +71,237 @@ fun ScheduleApp(
     val items by viewModel.items.collectAsStateWithLifecycle()
     val connection by viewModel.connection.collectAsStateWithLifecycle()
     val sync by viewModel.syncState.collectAsStateWithLifecycle()
-    var page by rememberSaveable { mutableStateOf(Page.LIST) }
+    val resources = LocalResources.current
 
-    LaunchedEffect(addRequested) {
-        if (addRequested) {
-            page = Page.ADD
-            onAddRequestHandled()
+    // 날짜와 "몇 분 전"이 화면을 켜 둔 동안에도 맞게 바뀐다.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            now = System.currentTimeMillis()
         }
     }
     LifecycleResumeEffect(Unit) {
+        now = System.currentTimeMillis()
         viewModel.refresh()
         onPauseOrDispose {}
     }
-    BackHandler(enabled = page != Page.LIST) { page = Page.LIST }
+    val today = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
 
-    when (page) {
-        Page.LIST -> ScheduleScreen(
-            items = items,
-            today = LocalDate.now(),
-            notice = when {
-                connection == null -> stringResource(R.string.sample_notice)
-                else -> sync.error ?: sync.syncedAt?.let {
-                    stringResource(R.string.synced_at, TimeFormat.format(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault())))
-                } ?: stringResource(R.string.not_synced)
-            },
-            noticeIsError = connection != null && sync.error != null,
-            onDoneChange = viewModel::setDone,
-            onRefresh = if (connection == null) null else viewModel::refresh,
-            onAdd = { page = Page.ADD },
-            onConnect = { page = Page.CONNECT },
-        )
-        Page.ADD -> AddScreen(viewModel, onClose = { page = Page.LIST })
-        Page.CONNECT -> ConnectScreen(viewModel, onClose = { page = Page.LIST })
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ScheduleScreen(
-    items: List<ScheduleItem>,
-    today: LocalDate,
-    notice: String,
-    noticeIsError: Boolean,
-    onDoneChange: (String, Boolean) -> Unit,
-    onRefresh: (() -> Unit)?,
-    onAdd: () -> Unit,
-    onConnect: () -> Unit,
-) {
-    // 접거나 펼쳐도 고른 일정이 유지된다.
+    // 접거나 펼쳐도 고른 일정과 입력하던 내용이 유지된다.
+    var tab by rememberSaveable { mutableStateOf(ScheduleTab.THIS_WEEK) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
-    val selected = items.find { it.id == selectedId }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var connecting by rememberSaveable { mutableStateOf(false) }
+    var draft by rememberSaveable { mutableStateOf(emptyDraft(today)) }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val toasts = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    fun toast(text: Int, undo: (() -> Unit)? = null) {
+        scope.launch {
+            toasts.currentSnackbarData?.dismiss()
+            val result = toasts.showSnackbar(
+                message = resources.getString(text),
+                actionLabel = undo?.let { resources.getString(R.string.undo) },
+                duration = if (undo == null) SnackbarDuration.Short else SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) undo?.invoke()
+        }
+    }
+    val setDone = { item: ScheduleItem, done: Boolean ->
+        viewModel.setDone(item.id, done)
+        toast(if (done) R.string.toast_done else R.string.toast_undone) { viewModel.setStatus(item.id, item.status) }
+    }
+    val startAdding = {
+        viewModel.clearForm()
+        draft = emptyDraft(today)
+        connecting = false
+        adding = true
+    }
+    val closeForm = {
+        viewModel.clearForm()
+        adding = false
+        connecting = false
+    }
+
+    LaunchedEffect(addRequested) {
+        if (addRequested) {
+            startAdding()
+            onAddRequestHandled()
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(palette.background).safeDrawingPadding()) {
         val twoPane = maxWidth >= TwoPaneMinWidth
-        val detailOnly = !twoPane && selected != null
-        BackHandler(enabled = detailOnly) { selectedId = null }
+        val listWidth = if (twoPane) (maxWidth * 0.47f).coerceAtMost(ListPaneMaxWidth) else maxWidth
+        val openItems = items.filter { !it.isDone }
+        val chosen = items.find { it.id == selectedId }
+        // 펼친 화면의 오른쪽이 비지 않도록, 고른 일정이 없으면 오늘 일정이나 목록의 첫 일정을 보여준다.
+        val shown = chosen ?: if (twoPane) firstToShow(openItems, tab, today) else null
 
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text(stringResource(R.string.app_name)) },
-                    navigationIcon = {
-                        if (detailOnly) {
-                            IconButton(onClick = { selectedId = null }) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_arrow_back),
-                                    contentDescription = stringResource(R.string.back),
-                                )
-                            }
-                        }
-                    },
-                    actions = {
-                        if (onRefresh != null) {
-                            IconButton(onClick = onRefresh) {
-                                Icon(painterResource(R.drawable.ic_refresh), stringResource(R.string.refresh))
-                            }
-                        }
-                        IconButton(onClick = onConnect) {
-                            Icon(painterResource(R.drawable.ic_link), stringResource(R.string.connect))
-                        }
-                    },
-                )
-            },
-            floatingActionButton = {
-                if (!detailOnly) {
-                    FloatingActionButton(onClick = onAdd) {
-                        Icon(painterResource(R.drawable.ic_add), stringResource(R.string.add))
-                    }
-                }
-            },
-        ) { padding ->
-            val content = Modifier.fillMaxSize().padding(padding)
-            when {
-                twoPane -> Row(content) {
-                    ScheduleList(items, today, notice, noticeIsError, selectedId, { selectedId = it }, onDoneChange, Modifier.weight(1f))
-                    VerticalDivider()
-                    if (selected == null) {
-                        EmptyDetail(Modifier.weight(1f))
-                    } else {
-                        ScheduleDetail(selected, Modifier.weight(1f))
-                    }
-                }
-                selected != null -> ScheduleDetail(selected, content)
-                else -> ScheduleList(items, today, notice, noticeIsError, selectedId, { selectedId = it }, onDoneChange, content)
-            }
-        }
-    }
-}
+        BackHandler(enabled = !twoPane && chosen != null) { selectedId = null }
+        BackHandler(enabled = adding || connecting) { closeForm() }
 
-@Composable
-private fun ScheduleList(
-    items: List<ScheduleItem>,
-    today: LocalDate,
-    notice: String,
-    noticeIsError: Boolean,
-    selectedId: String?,
-    onSelect: (String) -> Unit,
-    onDoneChange: (String, Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    // 마지막 일정이 추가 버튼에 가리지 않도록 아래를 비운다.
-    LazyColumn(modifier, contentPadding = PaddingValues(bottom = 88.dp)) {
-        item(key = "notice") {
-            Text(
-                text = notice,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (noticeIsError) {
-                    MaterialTheme.colorScheme.error
+        val list: @Composable (Modifier) -> Unit = { modifier ->
+            ListPane(
+                openItems = openItems,
+                today = today,
+                notice = if (connection == null) {
+                    Notice(stringResource(R.string.sample_notice), isError = false)
                 } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                    syncNotice(sync, now)
                 },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                tab = tab,
+                onTabChange = { tab = it },
+                highlightedId = shown?.id.takeIf { twoPane && !adding },
+                onSelect = {
+                    closeForm()
+                    selectedId = it.id
+                },
+                onDoneChange = setDone,
+                onRefresh = if (connection == null) null else viewModel::refresh,
+                onConnect = { connecting = true },
+                onAdd = startAdding,
+                modifier = modifier,
             )
         }
-        groupBySection(items, today).forEach { (section, sectionItems) ->
-            item(key = section.name) {
-                Text(
-                    text = "${stringResource(section.title)} ${sectionItems.size}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (section == ScheduleSection.OVERDUE) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    },
-                    modifier = Modifier
-                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)
-                        .semantics { heading() },
-                )
-            }
-            items(sectionItems, key = { "item-${it.id}" }) { item ->
-                ScheduleRow(
-                    item = item,
-                    selected = item.id == selectedId,
-                    onClick = { onSelect(item.id) },
-                    onDoneChange = { onDoneChange(item.id, it) },
-                )
-            }
+        val add: @Composable (Modifier) -> Unit = { modifier ->
+            AddPane(
+                draft = draft,
+                onDraftChange = { draft = it },
+                today = today,
+                busy = viewModel.busy,
+                message = viewModel.message,
+                onSave = {
+                    viewModel.add(draft) { saved ->
+                        closeForm()
+                        tab = saved.homeTab(today)
+                        if (twoPane) selectedId = saved.id
+                        val later = itemsAfterThisWeek(listOf(saved), today).isNotEmpty()
+                        toast(if (later) R.string.toast_added_later else R.string.toast_added)
+                    }
+                },
+                modifier = modifier,
+            )
         }
+        val detail: @Composable (ScheduleItem, Modifier) -> Unit = { item, modifier ->
+            DetailPane(
+                item = item,
+                today = today,
+                onDoneChange = {
+                    // 완료하면 목록에서 빠지므로, 보던 일정이 다른 일정으로 바뀌지 않게 고정한다.
+                    selectedId = item.id
+                    setDone(item, it)
+                },
+                onStatusChange = { status ->
+                    if (status != item.status) {
+                        selectedId = item.id
+                        viewModel.setStatus(item.id, status)
+                        toast(R.string.toast_status) { viewModel.setStatus(item.id, item.status) }
+                    }
+                },
+                onPriorityChange = { priority ->
+                    if (priority != item.priority) {
+                        selectedId = item.id
+                        viewModel.setPriority(item.id, priority)
+                        toast(R.string.toast_priority) { viewModel.setPriority(item.id, item.priority) }
+                    }
+                },
+                modifier = modifier,
+            )
+        }
+
+        when {
+            connecting -> ConnectScreen(viewModel, onClose = closeForm)
+            twoPane -> Row(Modifier.fillMaxSize()) {
+                list(Modifier.width(listWidth).fillMaxHeight())
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(top = 16.dp, end = 16.dp, bottom = 16.dp)
+                        .background(palette.surface, RoundedCornerShape(28.dp))
+                        .padding(start = 24.dp, top = 32.dp, end = 24.dp, bottom = 24.dp),
+                ) {
+                    when {
+                        adding -> add(Modifier.fillMaxSize())
+                        shown != null -> detail(shown, Modifier.fillMaxSize())
+                        else -> EmptyDetail()
+                    }
+                }
+            }
+            adding -> SinglePage(onBack = closeForm) { add(it) }
+            shown != null -> SinglePage(onBack = { selectedId = null }) { detail(shown, it) }
+            else -> list(Modifier.fillMaxSize())
+        }
+
+        SnackbarHost(
+            hostState = toasts,
+            snackbar = { Toast(it) },
+            // 아래쪽 큰 단추를 가리지 않는 높이
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .width(listWidth)
+                .padding(start = 20.dp, end = 16.dp, bottom = 82.dp),
+        )
+    }
+}
+
+/** 접은 화면에서 상세나 새 일정이 화면 전체를 쓸 때 */
+@Composable
+private fun SinglePage(onBack: () -> Unit, content: @Composable (Modifier) -> Unit) {
+    Column(Modifier.fillMaxSize().padding(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 16.dp)) {
+        BackButton(onBack)
+        content(Modifier.weight(1f).padding(top = 8.dp))
     }
 }
 
 @Composable
-private fun ScheduleRow(
-    item: ScheduleItem,
-    selected: Boolean,
-    onClick: () -> Unit,
-    onDoneChange: (Boolean) -> Unit,
-) {
-    ListItem(
-        headlineContent = {
-            Text(
-                text = item.title,
-                textDecoration = if (item.isDone) TextDecoration.LineThrough else null,
-            )
-        },
-        supportingContent = { Text("${item.dateText()} · ${item.status.label}") },
-        leadingContent = { Checkbox(checked = item.isDone, onCheckedChange = onDoneChange) },
-        colors = ListItemDefaults.colors(
-            containerColor = if (selected) {
-                MaterialTheme.colorScheme.secondaryContainer
-            } else {
-                MaterialTheme.colorScheme.surface
-            },
-        ),
-        modifier = Modifier.clickable(onClick = onClick),
-    )
-}
-
-@Composable
-private fun ScheduleDetail(item: ScheduleItem, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+private fun Toast(data: SnackbarData) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.toast, RoundedCornerShape(16.dp))
+            .heightIn(min = 52.dp)
+            .padding(start = 18.dp, end = 6.dp),
     ) {
-        Text(item.title, style = MaterialTheme.typography.headlineSmall)
-        DetailField(R.string.label_status, item.status.label)
-        DetailField(R.string.label_date, item.dateText())
-        item.project?.let { DetailField(R.string.label_project, it) }
-        item.step?.let { DetailField(R.string.label_step, it) }
-        item.priority?.let { DetailField(R.string.label_priority, it) }
-        if (item.memo.isNotBlank()) DetailField(R.string.label_memo, item.memo)
+        Text(data.visuals.message, color = palette.onToast, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        data.visuals.actionLabel?.let { label ->
+            TextButton(onClick = data::performAction) {
+                Text(
+                    text = label,
+                    color = palette.onToast,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    textDecoration = TextDecoration.Underline,
+                )
+            }
+        }
     }
 }
 
+private fun firstToShow(openItems: List<ScheduleItem>, tab: ScheduleTab, today: LocalDate): ScheduleItem? {
+    val rows = itemsIn(tab, openItems, today)
+    return rows.find { it.start == today }
+        ?: rows.firstOrNull()
+        ?: itemsAfterThisWeek(openItems, today).firstOrNull().takeIf { tab == ScheduleTab.THIS_WEEK }
+}
+
+private val SyncTimeFormat = DateTimeFormatter.ofPattern("M월 d일 HH:mm", Locale.KOREAN)
+
 @Composable
-private fun DetailField(@StringRes label: Int, value: String) {
-    Column(Modifier.fillMaxWidth()) {
-        Text(
-            text = stringResource(label),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+private fun syncNotice(sync: SyncState, now: Long): Notice {
+    sync.error?.let { return Notice(it, isError = true) }
+    val syncedAt = sync.syncedAt ?: return Notice(stringResource(R.string.not_synced), isError = false)
+    val minutes = ((now - syncedAt) / 60_000).toInt()
+    val text = when {
+        minutes < 1 -> stringResource(R.string.synced_now)
+        minutes < 60 -> stringResource(R.string.synced_minutes, minutes)
+        else -> stringResource(
+            R.string.synced_at,
+            SyncTimeFormat.format(Instant.ofEpochMilli(syncedAt).atZone(ZoneId.systemDefault())),
         )
-        Text(value, style = MaterialTheme.typography.bodyLarge)
     }
+    return Notice(text, isError = false)
 }
-
-@Composable
-private fun EmptyDetail(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Text(
-            text = stringResource(R.string.select_item),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-private val TimeFormat = DateTimeFormatter.ofPattern("M월 d일 HH:mm", Locale.KOREAN)
-
-internal val DateFormat = DateTimeFormatter.ofPattern("M월 d일 (E)", Locale.KOREAN)
-
-@Composable
-private fun ScheduleItem.dateText(): String {
-    val first = start ?: return stringResource(R.string.no_date)
-    val last = end
-    return if (last == null || last == first) {
-        first.format(DateFormat)
-    } else {
-        "${first.format(DateFormat)} ~ ${last.format(DateFormat)}"
-    }
-}
-
-@get:StringRes
-private val ScheduleSection.title: Int
-    get() = when (this) {
-        ScheduleSection.OVERDUE -> R.string.section_overdue
-        ScheduleSection.THIS_WEEK -> R.string.section_this_week
-        ScheduleSection.LATER -> R.string.section_later
-        ScheduleSection.NO_DATE -> R.string.section_no_date
-        ScheduleSection.DONE -> R.string.section_done
-    }

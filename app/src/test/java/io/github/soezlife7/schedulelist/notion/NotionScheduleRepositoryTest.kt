@@ -42,6 +42,7 @@ class NotionScheduleRepositoryTest {
     private class FakeNotion : HttpTransport {
         val statuses = linkedMapOf("a" to "대기", "b" to "할 일")
         val checked = mutableSetOf<String>()
+        val priorities = mutableMapOf<String, String>()
         var patches = 0
         var offline = false
         var patchCode = 200
@@ -54,8 +55,11 @@ class NotionScheduleRepositoryTest {
                     patches++
                     if (patchCode == 200) {
                         val id = url.substringAfterLast('/')
-                        statuses[id] = Regex(""""status":\{"name":"([^"]+)"""").find(body!!)!!.groupValues[1]
-                        if ("\"checkbox\":true" in body) checked += id else checked -= id
+                        Regex(""""select":\{"name":"([^"]+)"""").find(body!!)?.let { priorities[id] = it.groupValues[1] }
+                        Regex(""""status":\{"name":"([^"]+)"""").find(body)?.let {
+                            statuses[id] = it.groupValues[1]
+                            if ("\"checkbox\":true" in body) checked += id else checked -= id
+                        }
                     }
                     duringPatch()
                     HttpResponse(patchCode, "{}")
@@ -74,6 +78,7 @@ class NotionScheduleRepositoryTest {
         private fun page(id: String) = """{"id":"$id","properties":{
             "할 일":{"title":[{"plain_text":"예시 $id"}]},
             "상태":{"status":{"name":"${statuses[id]}"}},
+            "우선순위":{"select":${priorities[id]?.let { """{"name":"$it"}""" }}},
             "완료":{"checkbox":${id in checked}}}}"""
     }
 
@@ -187,6 +192,44 @@ class NotionScheduleRepositoryTest {
         repository.sync()
         assertEquals("대기", notion.statuses["a"])
         assertEquals(2, notion.patches)
+    }
+
+    @Test
+    fun `상태와 우선순위를 바꾸면 바로 보이고 끊겨도 나중에 보낸다`() = runTest {
+        val first = repository()
+        first.sync()
+        notion.offline = true
+        first.setStatus("b", ScheduleStatus.IN_PROGRESS)
+        first.setPriority("b", "높음")
+        assertEquals(SyncResult.RETRY_LATER, first.sync())
+        assertEquals(ScheduleStatus.IN_PROGRESS, first.visible()["b"])
+
+        val reopened = repository()
+        assertEquals("높음", reopened.state.value.visibleItems.single { it.id == "b" }.priority)
+        notion.offline = false
+        assertEquals(SyncResult.DONE, reopened.sync())
+        assertEquals("진행 중", notion.statuses["b"])
+        assertEquals("높음", notion.priorities["b"])
+        assertTrue(reopened.state.value.unsentIds.isEmpty())
+        assertEquals("높음", reopened.state.value.visibleItems.single { it.id == "b" }.priority)
+    }
+
+    @Test
+    fun `노션이 우선순위를 거절하면 되돌린다`() = runTest {
+        val repository = repository()
+        repository.sync()
+        notion.patchCode = 403
+        repository.setPriority("a", "낮음")
+        assertEquals(SyncResult.FAILED, repository.sync())
+        assertNull(repository.state.value.visibleItems.single { it.id == "a" }.priority)
+        assertTrue(repository.state.value.error!!.contains("되돌렸습니다"))
+    }
+
+    @Test
+    fun `이전 버전이 저장한 파일도 읽는다`() {
+        val file = File(folder.root, "old.json")
+        file.writeText("""{"items":[{"id":"x","title":"예시"}],"pending":{"x":"DONE"},"syncedAt":1}""")
+        assertEquals(ScheduleStatus.DONE, SyncStateFile(file).read().visibleItems.single().status)
     }
 
     @Test

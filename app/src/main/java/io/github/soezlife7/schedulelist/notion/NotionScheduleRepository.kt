@@ -23,7 +23,7 @@ enum class SyncResult { DONE, RETRY_LATER, FAILED }
 
 /**
  * 노션 일정을 휴대폰에 저장해 두고 앱과 위젯에 함께 보여준다.
- * 체크는 휴대폰에 먼저 반영하고 [sync]에서 노션에 보낸다. 그래서 인터넷이 끊겨 있어도 체크할 수 있다.
+ * 변경은 휴대폰에 먼저 반영하고 [sync]에서 노션에 보낸다. 그래서 인터넷이 끊겨 있어도 바꿀 수 있다.
  */
 class NotionScheduleRepository(
     private val connections: ConnectionStore,
@@ -68,38 +68,54 @@ class NotionScheduleRepository(
         onLocalChange()
     }
 
-    override suspend fun setDone(id: String, done: Boolean) {
+    override suspend fun setDone(id: String, done: Boolean) = changeStatus(id) { state, item ->
+        when {
+            item.isDone == done -> item.status
+            done -> ScheduleStatus.DONE
+            else -> state.completed[id]?.previous ?: ScheduleStatus.TODO
+        }
+    }
+
+    override suspend fun setStatus(id: String, status: ScheduleStatus) = changeStatus(id) { _, _ -> status }
+
+    private suspend fun changeStatus(id: String, next: (SyncState, ScheduleItem) -> ScheduleStatus) {
         update { state ->
             val item = state.visibleItems.find { it.id == id } ?: return@update state
-            if (item.isDone == done) return@update state
-            if (done) {
-                state.copy(
-                    pending = state.pending + (id to ScheduleStatus.DONE),
-                    completed = state.completed + (id to Completed(item.status, today())),
-                    error = null,
-                )
-            } else {
-                val previous = state.completed[id]?.previous ?: ScheduleStatus.TODO
-                state.copy(
-                    pending = state.pending + (id to previous),
-                    completed = state.completed - id,
-                    error = null,
-                )
-            }
+            val status = next(state, item)
+            if (item.status == status) return@update state
+            state.copy(
+                pending = state.pending + (id to status),
+                completed = if (status == ScheduleStatus.DONE) {
+                    state.completed + (id to Completed(item.status, today()))
+                } else {
+                    state.completed - id
+                },
+                error = null,
+            )
+        }
+        onLocalChange()
+    }
+
+    override suspend fun setPriority(id: String, priority: String?) {
+        update { state ->
+            val item = state.visibleItems.find { it.id == id } ?: return@update state
+            if (item.priority == priority) return@update state
+            state.copy(pendingPriority = state.pendingPriority + (id to priority), error = null)
         }
         onLocalChange()
     }
 
     /** 추가는 두 번 보내면 중복되므로 예약하지 않고 바로 보낸 결과를 알려준다. */
-    override suspend fun add(new: NewSchedule) {
+    override suspend fun add(new: NewSchedule): ScheduleItem {
         val connection = connections.connection.value
             ?: throw NotionException(NotionException.Kind.UNAUTHORIZED, "노션이 연결되지 않았습니다.")
         val item = withContext(io) { client(connection.token).add(connection.sourceId, new) }
         update { state -> state.copy(items = state.items.filter { it.id != item.id } + item) }
         onLocalChange()
+        return item
     }
 
-    /** 밀린 체크를 보낸 다음 노션의 최신 일정을 받아온다. */
+    /** 밀린 변경을 보낸 다음 노션의 최신 일정을 받아온다. */
     suspend fun sync(): SyncResult = syncLock.withLock {
         val connection = connections.connection.value ?: return SyncResult.DONE
         val client = client(connection.token)
@@ -110,7 +126,7 @@ class NotionScheduleRepository(
                 val completed = state.completed.filterValues { it.on == today() }
                 val ids = fetched.map { it.id }.toSet()
                 // 오늘 완료했거나 받아오는 동안 다시 누른 일정은 노션 응답에 없어도 남겨 둔다.
-                val kept = state.items.filter { it.id !in ids && (it.id in completed || it.id in state.pending) }
+                val kept = state.items.filter { it.id !in ids && (it.id in completed || it.id in state.unsentIds) }
                 state.copy(
                     items = fetched + kept,
                     completed = completed,
@@ -128,33 +144,56 @@ class NotionScheduleRepository(
         }
     }
 
-    /** 노션이 거절한 변경은 버리고 화면을 노션 상태로 되돌린다. 그 이유를 돌려준다. */
+    /** 밀린 상태와 우선순위를 보낸다. 노션이 거절한 변경이 있으면 그 이유를 돌려준다. */
     private suspend fun pushPending(client: NotionClient): String? {
         var rejected: String? = null
         for ((id, status) in state.value.pending) {
-            try {
-                withContext(io) { client.setStatus(id, status) }
-                update { state ->
+            push(
+                send = { client.setStatus(id, status) },
+                sent = { state ->
                     state.copy(
                         items = state.items.map { if (it.id == id) it.copy(status = status) else it },
                         pending = state.pending.withoutSent(id, status),
                     )
-                }
-            } catch (e: NotionException) {
-                // 토큰 문제나 일시적인 오류면 변경을 버리지 않는다. 고친 뒤 다시 보낼 수 있다.
-                if (e.retryable || e.kind == NotionException.Kind.UNAUTHORIZED) throw e
-                rejected = "체크를 노션에 저장하지 못해 되돌렸습니다. ${e.message}"
-                update { state ->
+                },
+                undone = { state ->
                     state.copy(pending = state.pending.withoutSent(id, status), completed = state.completed - id)
-                }
-            }
+                },
+            )?.let { rejected = it }
+        }
+        for ((id, priority) in state.value.pendingPriority) {
+            push(
+                send = { client.setPriority(id, priority) },
+                sent = { state ->
+                    state.copy(
+                        items = state.items.map { if (it.id == id) it.copy(priority = priority) else it },
+                        pendingPriority = state.pendingPriority.withoutSent(id, priority),
+                    )
+                },
+                undone = { state -> state.copy(pendingPriority = state.pendingPriority.withoutSent(id, priority)) },
+            )?.let { rejected = it }
         }
         return rejected
     }
 
-    /** 보내는 동안 사용자가 다시 눌렀다면 새 변경은 남겨 둔다. */
-    private fun Map<String, ScheduleStatus>.withoutSent(id: String, sent: ScheduleStatus) =
-        if (this[id] == sent) this - id else this
+    /** 노션이 거절한 변경은 버리고 화면을 노션 상태로 되돌린다. 그 이유를 돌려준다. */
+    private suspend fun push(
+        send: () -> Unit,
+        sent: (SyncState) -> SyncState,
+        undone: (SyncState) -> SyncState,
+    ): String? = try {
+        withContext(io) { send() }
+        update(sent)
+        null
+    } catch (e: NotionException) {
+        // 토큰 문제나 일시적인 오류면 변경을 버리지 않는다. 고친 뒤 다시 보낼 수 있다.
+        if (e.retryable || e.kind == NotionException.Kind.UNAUTHORIZED) throw e
+        update(undone)
+        "변경을 노션에 저장하지 못해 되돌렸습니다. ${e.message}"
+    }
+
+    /** 보내는 동안 사용자가 다시 바꿨다면 새 변경은 남겨 둔다. */
+    private fun <T> Map<String, T>.withoutSent(id: String, sent: T) = if (this[id] == sent) this - id else this
 
     private suspend fun update(change: (SyncState) -> SyncState) = stateLock.withLock {
         val next = change(mutableState.value)

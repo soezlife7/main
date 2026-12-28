@@ -5,35 +5,10 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 
-enum class ScheduleSection { OVERDUE, THIS_WEEK, LATER, NO_DATE, DONE }
-
-/** 노션 Schedule List 보기와 같은 규칙: 한 주는 일요일에 시작하고, 마지막 날이 지난 미완료 일정은 지연이다. */
-fun ScheduleItem.sectionOn(today: LocalDate): ScheduleSection {
-    if (isDone) return ScheduleSection.DONE
-    val first = start ?: return ScheduleSection.NO_DATE
-    val last = end ?: first
-    val saturday = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
-    return when {
-        last < today -> ScheduleSection.OVERDUE
-        first <= saturday -> ScheduleSection.THIS_WEEK
-        else -> ScheduleSection.LATER
-    }
-}
-
-/** 비어 있는 묶음은 빼고, 화면에 보일 순서대로 돌려준다. */
-fun groupBySection(
-    items: List<ScheduleItem>,
-    today: LocalDate,
-): List<Pair<ScheduleSection, List<ScheduleItem>>> {
-    val groups = items.groupBy { it.sectionOn(today) }
-    return ScheduleSection.entries.mapNotNull { section ->
-        groups[section]?.let { found ->
-            section to found.sortedWith(compareBy(nullsLast()) { it.start })
-        }
-    }
-}
-
-/** 위젯 탭. 노션 보기와 같아서, 이번 주에 있다가 이미 끝난 일정은 이번 주와 지연에 모두 들어간다. */
+/**
+ * 앱과 위젯의 탭. 노션 Schedule List 보기와 같은 규칙을 쓴다.
+ * 한 주는 일요일에 시작하고, 마지막 날이 지난 미완료 일정은 지연이다. 이번 주에 있다가 이미 끝난 일정은 이번 주와 지연에 모두 들어간다.
+ */
 enum class ScheduleTab { THIS_WEEK, OVERDUE, NO_DATE }
 
 /** 마지막 날에서 지난 날수. 아직 지나지 않았거나 날짜가 없으면 0이다. */
@@ -51,4 +26,17 @@ fun itemsIn(tab: ScheduleTab, items: List<ScheduleItem>, today: LocalDate): List
             ScheduleTab.NO_DATE -> item.start == null
         }
     }.sortedWith(compareBy(nullsLast()) { it.start })
+}
+
+/** 이번 주 토요일보다 늦게 시작해 어느 탭에도 들지 않는 일정 */
+fun itemsAfterThisWeek(items: List<ScheduleItem>, today: LocalDate): List<ScheduleItem> {
+    val saturday = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
+    return items.filter { it.start != null && it.start > saturday }.sortedBy { it.start }
+}
+
+/** 이 일정을 볼 수 있는 탭. 이번 주 이후 일정은 이번 주 탭 아래쪽에 나온다. */
+fun ScheduleItem.homeTab(today: LocalDate): ScheduleTab = when {
+    start == null -> ScheduleTab.NO_DATE
+    daysLate(today) > 0 -> ScheduleTab.OVERDUE
+    else -> ScheduleTab.THIS_WEEK
 }
