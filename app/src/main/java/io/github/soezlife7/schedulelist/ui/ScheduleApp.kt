@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -27,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,23 +43,66 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.soezlife7.schedulelist.R
 import io.github.soezlife7.schedulelist.schedule.ScheduleItem
 import io.github.soezlife7.schedulelist.schedule.ScheduleSection
 import io.github.soezlife7.schedulelist.schedule.groupBySection
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** 이 너비부터 목록과 상세를 나란히 보여준다. 폴드7의 접은 화면은 이보다 좁고 펼친 화면은 넓다. */
 private val TwoPaneMinWidth = 600.dp
 
+private enum class Page { LIST, ADD, CONNECT }
+
 @Composable
-fun ScheduleApp(viewModel: ScheduleViewModel = viewModel()) {
+fun ScheduleApp(
+    addRequested: Boolean = false,
+    onAddRequestHandled: () -> Unit = {},
+    viewModel: ScheduleViewModel = viewModel(),
+) {
     val items by viewModel.items.collectAsStateWithLifecycle()
-    ScheduleScreen(items = items, today = LocalDate.now(), onDoneChange = viewModel::setDone)
+    val connection by viewModel.connection.collectAsStateWithLifecycle()
+    val sync by viewModel.syncState.collectAsStateWithLifecycle()
+    var page by rememberSaveable { mutableStateOf(Page.LIST) }
+
+    LaunchedEffect(addRequested) {
+        if (addRequested) {
+            page = Page.ADD
+            onAddRequestHandled()
+        }
+    }
+    LifecycleResumeEffect(Unit) {
+        viewModel.refresh()
+        onPauseOrDispose {}
+    }
+    BackHandler(enabled = page != Page.LIST) { page = Page.LIST }
+
+    when (page) {
+        Page.LIST -> ScheduleScreen(
+            items = items,
+            today = LocalDate.now(),
+            notice = when {
+                connection == null -> stringResource(R.string.sample_notice)
+                else -> sync.error ?: sync.syncedAt?.let {
+                    stringResource(R.string.synced_at, TimeFormat.format(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault())))
+                } ?: stringResource(R.string.not_synced)
+            },
+            noticeIsError = connection != null && sync.error != null,
+            onDoneChange = viewModel::setDone,
+            onRefresh = if (connection == null) null else viewModel::refresh,
+            onAdd = { page = Page.ADD },
+            onConnect = { page = Page.CONNECT },
+        )
+        Page.ADD -> AddScreen(viewModel, onClose = { page = Page.LIST })
+        Page.CONNECT -> ConnectScreen(viewModel, onClose = { page = Page.LIST })
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -64,7 +110,12 @@ fun ScheduleApp(viewModel: ScheduleViewModel = viewModel()) {
 fun ScheduleScreen(
     items: List<ScheduleItem>,
     today: LocalDate,
+    notice: String,
+    noticeIsError: Boolean,
     onDoneChange: (String, Boolean) -> Unit,
+    onRefresh: (() -> Unit)?,
+    onAdd: () -> Unit,
+    onConnect: () -> Unit,
 ) {
     // 접거나 펼쳐도 고른 일정이 유지된다.
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -89,13 +140,30 @@ fun ScheduleScreen(
                             }
                         }
                     },
+                    actions = {
+                        if (onRefresh != null) {
+                            IconButton(onClick = onRefresh) {
+                                Icon(painterResource(R.drawable.ic_refresh), stringResource(R.string.refresh))
+                            }
+                        }
+                        IconButton(onClick = onConnect) {
+                            Icon(painterResource(R.drawable.ic_link), stringResource(R.string.connect))
+                        }
+                    },
                 )
+            },
+            floatingActionButton = {
+                if (!detailOnly) {
+                    FloatingActionButton(onClick = onAdd) {
+                        Icon(painterResource(R.drawable.ic_add), stringResource(R.string.add))
+                    }
+                }
             },
         ) { padding ->
             val content = Modifier.fillMaxSize().padding(padding)
             when {
                 twoPane -> Row(content) {
-                    ScheduleList(items, today, selectedId, { selectedId = it }, onDoneChange, Modifier.weight(1f))
+                    ScheduleList(items, today, notice, noticeIsError, selectedId, { selectedId = it }, onDoneChange, Modifier.weight(1f))
                     VerticalDivider()
                     if (selected == null) {
                         EmptyDetail(Modifier.weight(1f))
@@ -104,7 +172,7 @@ fun ScheduleScreen(
                     }
                 }
                 selected != null -> ScheduleDetail(selected, content)
-                else -> ScheduleList(items, today, selectedId, { selectedId = it }, onDoneChange, content)
+                else -> ScheduleList(items, today, notice, noticeIsError, selectedId, { selectedId = it }, onDoneChange, content)
             }
         }
     }
@@ -114,17 +182,24 @@ fun ScheduleScreen(
 private fun ScheduleList(
     items: List<ScheduleItem>,
     today: LocalDate,
+    notice: String,
+    noticeIsError: Boolean,
     selectedId: String?,
     onSelect: (String) -> Unit,
     onDoneChange: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    LazyColumn(modifier) {
+    // 마지막 일정이 추가 버튼에 가리지 않도록 아래를 비운다.
+    LazyColumn(modifier, contentPadding = PaddingValues(bottom = 88.dp)) {
         item(key = "notice") {
             Text(
-                text = stringResource(R.string.sample_notice),
+                text = notice,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (noticeIsError) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
@@ -191,6 +266,8 @@ private fun ScheduleDetail(item: ScheduleItem, modifier: Modifier = Modifier) {
         Text(item.title, style = MaterialTheme.typography.headlineSmall)
         DetailField(R.string.label_status, item.status.label)
         DetailField(R.string.label_date, item.dateText())
+        item.project?.let { DetailField(R.string.label_project, it) }
+        item.step?.let { DetailField(R.string.label_step, it) }
         item.priority?.let { DetailField(R.string.label_priority, it) }
         if (item.memo.isNotBlank()) DetailField(R.string.label_memo, item.memo)
     }
@@ -219,7 +296,9 @@ private fun EmptyDetail(modifier: Modifier = Modifier) {
     }
 }
 
-private val DateFormat = DateTimeFormatter.ofPattern("M월 d일 (E)", Locale.KOREAN)
+private val TimeFormat = DateTimeFormatter.ofPattern("M월 d일 HH:mm", Locale.KOREAN)
+
+internal val DateFormat = DateTimeFormatter.ofPattern("M월 d일 (E)", Locale.KOREAN)
 
 @Composable
 private fun ScheduleItem.dateText(): String {

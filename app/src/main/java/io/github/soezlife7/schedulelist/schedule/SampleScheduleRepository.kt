@@ -22,6 +22,18 @@ class SampleScheduleRepository(today: LocalDate = LocalDate.now()) : ScheduleRep
             }
         }
     }
+
+    override suspend fun add(new: NewSchedule) {
+        state.update { items ->
+            items + ScheduleItem(
+                id = "sample-${items.size + 1}",
+                title = new.title.trim(),
+                start = new.start,
+                end = new.end,
+                priority = new.priority,
+            )
+        }
+    }
 }
 
 private fun sampleItems(today: LocalDate) = listOf(

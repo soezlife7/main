@@ -2,6 +2,7 @@ package io.github.soezlife7.schedulelist.schedule
 
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 
 enum class ScheduleSection { OVERDUE, THIS_WEEK, LATER, NO_DATE, DONE }
@@ -30,4 +31,24 @@ fun groupBySection(
             section to found.sortedWith(compareBy(nullsLast()) { it.start })
         }
     }
+}
+
+/** 위젯 탭. 노션 보기와 같아서, 이번 주에 있다가 이미 끝난 일정은 이번 주와 지연에 모두 들어간다. */
+enum class ScheduleTab { THIS_WEEK, OVERDUE, NO_DATE }
+
+/** 마지막 날에서 지난 날수. 아직 지나지 않았거나 날짜가 없으면 0이다. */
+fun ScheduleItem.daysLate(today: LocalDate): Int =
+    lastDay?.let { ChronoUnit.DAYS.between(it, today).toInt().coerceAtLeast(0) } ?: 0
+
+/** 완료한 일정도 포함한다. 방금 체크한 줄이 그 자리에 남아야 다시 풀 수 있다. */
+fun itemsIn(tab: ScheduleTab, items: List<ScheduleItem>, today: LocalDate): List<ScheduleItem> {
+    val sunday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+    val saturday = sunday.plusDays(6)
+    return items.filter { item ->
+        when (tab) {
+            ScheduleTab.THIS_WEEK -> item.start != null && item.start <= saturday && item.lastDay!! >= sunday
+            ScheduleTab.OVERDUE -> item.daysLate(today) > 0
+            ScheduleTab.NO_DATE -> item.start == null
+        }
+    }.sortedWith(compareBy(nullsLast()) { it.start })
 }

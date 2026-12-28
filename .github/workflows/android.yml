@@ -35,11 +35,16 @@ jobs:
           mkdir -p ~/.android
           printf '%s' "$KEYSTORE" | base64 -di > ~/.android/debug.keystore
           keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
-      - run: ./gradlew --continue testDebugUnitTest lintDebug assembleDebug
+      - run: ./gradlew --continue testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
       - uses: actions/upload-artifact@v7
         with:
           name: schedule-list-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: device-test-apk
+          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: failure()
@@ -57,6 +62,10 @@ jobs:
         with:
           name: schedule-list-apk
           path: apk
+      - uses: actions/download-artifact@v8
+        with:
+          name: device-test-apk
+          path: apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -68,7 +77,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: ./scripts/fold-check.sh apk/app-debug.apk screenshots
+          script: ./scripts/fold-check.sh apk/app-debug.apk screenshots apk/app-debug-androidTest.apk
       - uses: actions/upload-artifact@v7
         if: always()
         with:

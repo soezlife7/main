@@ -61,4 +61,23 @@ class ScheduleRulesTest {
             groupBySection(listOf(undated, late, soon), today),
         )
     }
+
+    @Test
+    fun `이번 주에 이미 끝난 일정은 이번 주와 지연 탭에 모두 나온다`() {
+        val ended = ScheduleItem("ended", "끝남", start = today.minusDays(2), end = today.minusDays(1))
+        val old = ScheduleItem("old", "지난주", start = LocalDate.of(2026, 12, 26))
+        val next = ScheduleItem("next", "다음 주", start = LocalDate.of(2027, 1, 3))
+        val undated = ScheduleItem("undated", "날짜 없음")
+        val all = listOf(undated, next, ended, old)
+        assertEquals(listOf(ended), itemsIn(ScheduleTab.THIS_WEEK, all, today))
+        assertEquals(listOf(old, ended), itemsIn(ScheduleTab.OVERDUE, all, today))
+        assertEquals(listOf(undated), itemsIn(ScheduleTab.NO_DATE, all, today))
+    }
+
+    @Test
+    fun `지난 날수는 마지막 날부터 센다`() {
+        assertEquals(1, ScheduleItem("a", "a", start = today.minusDays(4), end = today.minusDays(1)).daysLate(today))
+        assertEquals(0, ScheduleItem("b", "b", start = today).daysLate(today))
+        assertEquals(0, ScheduleItem("c", "c").daysLate(today))
+    }
 }
