@@ -68,6 +68,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 
 data class WidgetContent(
     val connected: Boolean,
@@ -85,10 +86,12 @@ class ScheduleWidget(
 ) : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val flow = content(context)
+        // 처음 그릴 때부터 내용이 있어야 빈 위젯이 잠깐 보이지 않는다.
+        val initial = flow.first()
         provideContent {
-            val current by flow.collectAsState(initial = null)
+            val current by flow.collectAsState(initial)
             val tab = currentState(SelectedTab)?.let(ScheduleTab::valueOf) ?: ScheduleTab.THIS_WEEK
-            current?.let { Widget(it, tab, LocalDate.now()) }
+            Widget(current, tab, LocalDate.now())
         }
     }
 }
