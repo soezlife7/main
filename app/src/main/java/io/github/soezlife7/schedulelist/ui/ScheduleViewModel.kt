@@ -15,6 +15,7 @@ import io.github.soezlife7.schedulelist.schedule.NewSchedule
 import io.github.soezlife7.schedulelist.schedule.SampleScheduleRepository
 import io.github.soezlife7.schedulelist.schedule.ScheduleItem
 import io.github.soezlife7.schedulelist.schedule.ScheduleRepository
+import io.github.soezlife7.schedulelist.schedule.ScheduleStatus
 import io.github.soezlife7.schedulelist.scheduleApp
 import io.github.soezlife7.schedulelist.settings.NotionConnection
 import io.github.soezlife7.schedulelist.widget.SyncWorker
@@ -59,13 +60,20 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { repository.setDone(id, done) }
     }
 
+    fun setStatus(id: String, status: ScheduleStatus) {
+        viewModelScope.launch { repository.setStatus(id, status) }
+    }
+
+    fun setPriority(id: String, priority: String?) {
+        viewModelScope.launch { repository.setPriority(id, priority) }
+    }
+
     fun refresh() {
         if (connection.value != null) SyncWorker.syncNow(app)
     }
 
-    fun add(new: NewSchedule, onSaved: () -> Unit) = run(offline = R.string.add_unknown) {
-        repository.add(new)
-        onSaved()
+    fun add(new: NewSchedule, onSaved: (ScheduleItem) -> Unit) = run(offline = R.string.add_unknown) {
+        onSaved(repository.add(new))
     }
 
     fun findSources(onConnected: () -> Unit) = run(offline = R.string.connect_offline) {

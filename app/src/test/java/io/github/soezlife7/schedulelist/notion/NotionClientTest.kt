@@ -43,6 +43,7 @@ class NotionClientTest {
           "우선순위":{"type":"select","select":{"name":"높음"}},
           "단계":{"type":"select","select":{"name":"가짜 단계"}},
           "메모":{"type":"rich_text","rich_text":[{"plain_text":"가짜 "},{"plain_text":"메모"}]},
+          "담당":{"type":"rich_text","rich_text":[{"plain_text":"김예시"}]},
           "사업":{"type":"formula","formula":{"type":"string","string":"가짜 사업"}}}}"""
 
     private fun list(vararg pages: String, next: String? = null) =
@@ -65,6 +66,7 @@ class NotionClientTest {
         assertEquals("가짜 사업", item.project)
         assertEquals("가짜 단계", item.step)
         assertEquals("가짜 메모", item.memo)
+        assertEquals("김예시", item.assignee)
     }
 
     @Test
@@ -127,6 +129,15 @@ class NotionClientTest {
             """{"properties":{"완료":{"checkbox":false},"상태":{"status":{"name":"대기"}}}}""",
             sent.single().body,
         )
+    }
+
+    @Test
+    fun `우선순위만 바꾸거나 비운다`() {
+        val client = client(ok("{}"), ok("{}"))
+        client.setPriority("p1", "낮음")
+        client.setPriority("p1", null)
+        assertJson("""{"properties":{"우선순위":{"select":{"name":"낮음"}}}}""", sent[0].body)
+        assertJson("""{"properties":{"우선순위":{"select":null}}}""", sent[1].body)
     }
 
     @Test

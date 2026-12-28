@@ -30,6 +30,15 @@ check() {
   adb exec-out screencap -p > "$out/$1.png"
 }
 
+# 앞에서 저장한 화면($1)에서 문구($2)가 있는 곳의 가운데를 누른다.
+tap() {
+  local bounds
+  bounds=$(grep -oE "<node [^>]*$2[^>]*>" "$out/$1.xml" | tail -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]')
+  # shellcheck disable=SC2046
+  set -- $(tr -c '0-9\n' ' ' <<< "$bounds")
+  adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+}
+
 # 느린 에뮬레이터에서 홈 화면 앱의 "응답 없음" 창이 우리 앱을 가리지 않게 한다.
 # 우리 앱이 멈추거나 죽으면 아래의 문구와 pid 확인에서 드러난다.
 adb shell settings put global hide_error_dialogs 1
@@ -39,11 +48,26 @@ adb shell wm density 420
 
 adb shell wm size 1080x2520
 adb shell am start -W -n "$app/.MainActivity"
-check folded "예시: 도서관 책 반납"
+check folded "예시: 화분 물 주기"
 pid=$(adb shell pidof "$app")
 
+tap folded "예시: 화분 물 주기"
+check folded-detail "우선순위"
+adb shell input keyevent BACK
+check folded-back "새 일정"
+
 adb shell wm size 1968x2184
-check unfolded "왼쪽에서 일정을 고르면"
+check unfolded "우선순위"
+adb shell cmd uimode night yes
+check unfolded-dark "우선순위"
+adb shell cmd uimode night no
+check unfolded-light "우선순위"
+
+# 위젯의 추가 단추가 여는 화면
+adb shell wm size 1080x2520
+adb shell am start -W -n "$app/.MainActivity" --ez add true
+check folded-add "상태는 할 일로 저장됩니다"
+adb shell input keyevent BACK
 
 # 화면을 펼치는 동안 앱이 죽었다가 다시 열리지 않았는지 본다.
 test "$pid" = "$(adb shell pidof "$app")"

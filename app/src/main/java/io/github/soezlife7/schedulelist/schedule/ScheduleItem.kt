@@ -43,6 +43,8 @@ data class ScheduleItem(
     val project: String? = null,
     /** 노션의 "단계" */
     val step: String? = null,
+    /** 노션의 "담당" */
+    val assignee: String? = null,
 ) {
     val isDone: Boolean get() = status == ScheduleStatus.DONE
 

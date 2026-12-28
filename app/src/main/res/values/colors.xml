@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="launcher_background">#1F5F5B</color>
+    <!-- 앱이 그려지기 전에 잠깐 보이는 바탕. Palette의 background와 같게 둔다. -->
+    <color name="window_background">#F4F4F1</color>
 </resources>
