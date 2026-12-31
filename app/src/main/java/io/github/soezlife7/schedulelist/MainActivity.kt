@@ -8,20 +8,21 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.soezlife7.schedulelist.ui.OpenRequest
 import io.github.soezlife7.schedulelist.ui.ScheduleApp
 import io.github.soezlife7.schedulelist.ui.ScheduleListTheme
 
 class MainActivity : ComponentActivity() {
-    private var addRequested by mutableStateOf(false)
+    private var request by mutableStateOf<OpenRequest?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 접거나 펼쳐서 다시 만들어질 때는 위젯의 추가 요청을 되풀이하지 않는다.
+        // 접거나 펼쳐서 다시 만들어질 때는 위젯의 요청을 되풀이하지 않는다.
         if (savedInstanceState == null) readRequest(intent)
         enableEdgeToEdge()
         setContent {
             ScheduleListTheme {
-                ScheduleApp(addRequested = addRequested, onAddRequestHandled = { addRequested = false })
+                ScheduleApp(request = request, onRequestHandled = { request = null })
             }
         }
     }
@@ -32,10 +33,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun readRequest(intent: Intent) {
-        if (intent.getBooleanExtra(EXTRA_ADD, false)) addRequested = true
+        val memoId = intent.getStringExtra(EXTRA_MEMO_ID)
+        request = when {
+            intent.getBooleanExtra(EXTRA_ADD, false) -> OpenRequest.AddSchedule
+            intent.getBooleanExtra(EXTRA_ADD_MEMO, false) -> OpenRequest.AddMemo
+            memoId != null -> OpenRequest.ShowMemo(memoId)
+            else -> return
+        }
     }
 
     companion object {
         const val EXTRA_ADD = "add"
+        const val EXTRA_ADD_MEMO = "add_memo"
+        const val EXTRA_MEMO_ID = "memo_id"
     }
 }

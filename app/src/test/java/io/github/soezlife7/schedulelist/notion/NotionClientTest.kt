@@ -1,5 +1,7 @@
 package io.github.soezlife7.schedulelist.notion
 
+import io.github.soezlife7.schedulelist.schedule.Memo
+import io.github.soezlife7.schedulelist.schedule.NewMemo
 import io.github.soezlife7.schedulelist.schedule.NewSchedule
 import io.github.soezlife7.schedulelist.schedule.ScheduleStatus
 import java.time.LocalDate
@@ -169,6 +171,150 @@ class NotionClientTest {
             listOf(ScheduleSource("ds1", "예시 목록")),
             client(list(other, schedule)).findScheduleSources(),
         )
+    }
+
+    private fun memoPage(id: String, title: String) = """
+        {"object":"page","id":"$id","created_time":"2026-01-05T20:00:00.000Z",
+         "properties":{"완료":{"type":"checkbox","checkbox":true},"만든 시간":{"type":"created_time","created_time":"2026-01-05T20:00:00.000Z"},
+         "이름":{"id":"title","type":"title","title":[{"plain_text":"$title"}]}}}"""
+
+    @Test
+    fun `이름이 메모인 데이터베이스만 메모로 쓴다`() {
+        val other = """{"id":"ds1","title":[{"plain_text":"회의 메모"}],"properties":{}}"""
+        val memo = """{"id":"ds2","title":[{"plain_text":"메모"}],"properties":{"이름":{"type":"title"}}}"""
+        assertEquals("ds2", client(list(other, memo)).findMemoSource())
+        assertNull(client(list(other)).findMemoSource())
+    }
+
+    @Test
+    fun `메모를 최근 것부터 받는다`() {
+        val memos = client(list(memoPage("m1", "예시 메모"))).memos("ds")
+        assertEquals(
+            listOf(Memo("m1", "예시 메모", LocalDate.of(2026, 1, 6), isDone = true)),
+            memos,
+        )
+        assertJson(
+            """{"sorts":[{"timestamp":"created_time","direction":"descending"}],"page_size":100}""",
+            sent.single().body,
+        )
+    }
+
+    @Test
+    fun `메모 본문을 글로 바꾸고 못 보여주는 내용은 표시한다`() {
+        fun block(type: String, text: String, more: String = "") =
+            """{"id":"b-$text","type":"$type","has_children":false,"$type":{"rich_text":[{"plain_text":"$text"}]$more}}"""
+        val body = client(
+            list(
+                block("paragraph", "첫 줄"),
+                block("numbered_list_item", "하나"),
+                block("numbered_list_item", "둘"),
+                next = "c2",
+            ),
+            list(
+                block("to_do", "할 것", ""","checked":false"""),
+                block("to_do", "한 것", ""","checked":true"""),
+                """{"id":"b-image","type":"image","has_children":false,"image":{}}""",
+            ),
+        ).memoBody("m1")
+
+        assertEquals("첫 줄\n1. 하나\n2. 둘\n☐ 할 것\n☑ 한 것\n(노션에서 볼 수 있는 내용이 더 있습니다)", body)
+        assertEquals("GET", sent[0].method)
+        assertEquals("https://api.notion.com/v1/blocks/m1/children?page_size=100", sent[0].url)
+        assertEquals("https://api.notion.com/v1/blocks/m1/children?page_size=100&start_cursor=c2", sent[1].url)
+    }
+
+    @Test
+    fun `새 메모의 첫 줄은 제목이고 나머지는 본문이다`() {
+        client(ok(memoPage("m1", "제목"))).addMemo("ds", NewMemo.from("\n 제목 \n본문 1\n\n본문 2\n")!!)
+        assertJson(
+            """{"parent":{"type":"data_source_id","data_source_id":"ds"},
+                "properties":{"title":{"title":[{"text":{"content":"제목"}}]}},
+                "children":[{"type":"paragraph","paragraph":{"rich_text":[{"text":{"content":"본문 1\n\n본문 2"}}]}}]}""",
+            sent.single().body,
+        )
+        assertNull(NewMemo.from(" \n "))
+    }
+
+    private fun paragraph(id: String, text: String, more: String = "") =
+        """{"id":"$id","type":"paragraph","paragraph":{"rich_text":[{"type":"text","plain_text":"$text"$more}]}}"""
+
+    private fun memo(body: String) = Memo("m1", "제목", LocalDate.of(2026, 1, 6), body = body)
+
+    @Test
+    fun `메모를 고치면 바뀐 줄만 넣고 나서 옛 줄을 지운다`() {
+        client(
+            list(paragraph("b1", "가"), paragraph("b2", "나"), paragraph("b3", "다")),
+            ok("{}"),
+            ok("{}"),
+            ok("{}"),
+        ).updateMemo(memo("가\n나\n다"), NewMemo("새 제목", "가\n☐ 나나\n다"))
+
+        assertEquals(
+            listOf("GET blocks/m1/children?page_size=100", "PATCH pages/m1", "PATCH blocks/m1/children", "DELETE blocks/b2"),
+            sent.map { "${it.method} ${it.url.removePrefix("https://api.notion.com/v1/")}" },
+        )
+        assertJson("""{"properties":{"title":{"title":[{"text":{"content":"새 제목"}}]}}}""", sent[1].body)
+        assertJson(
+            """{"position":{"type":"after_block","after_block":{"id":"b1"}},
+                "children":[{"type":"to_do","to_do":{"rich_text":[{"text":{"content":"나나"}}],"checked":false}}]}""",
+            sent[2].body,
+        )
+    }
+
+    @Test
+    fun `본문이 없던 메모에는 맨 앞에 넣는다`() {
+        client(list(), ok("{}")).updateMemo(memo(""), NewMemo("제목", "새 줄"))
+        assertTrue(sent.last().body.contains(""""position":{"type":"start"}"""))
+    }
+
+    @Test
+    fun `제목만 고치면 본문을 건드리지 않는다`() {
+        client(ok("{}")).updateMemo(memo("가"), NewMemo("새 제목", "가"))
+        assertEquals("https://api.notion.com/v1/pages/m1", sent.single().url)
+    }
+
+    @Test
+    fun `고치는 동안 노션에서 바뀌었으면 아무것도 바꾸지 않는다`() {
+        assertThrows(NotionException::class.java) {
+            client(list(paragraph("b1", "노션에서 고침"))).updateMemo(memo("가"), NewMemo("새 제목", "나"))
+        }
+        assertEquals("GET", sent.single().method)
+    }
+
+    @Test
+    fun `되살릴 수 없는 내용이 지워지게 되면 저장하지 않는다`() {
+        val image = """{"id":"b2","type":"image","image":{}}"""
+        val marker = "(노션에서 볼 수 있는 내용이 더 있습니다)"
+        assertThrows(NotionException::class.java) {
+            client(list(paragraph("b1", "가"), image)).updateMemo(memo("가\n$marker"), NewMemo("제목", "가"))
+        }
+        val link = paragraph("b1", "여기", ""","href":"https://example.com"""")
+        assertThrows(NotionException::class.java) {
+            client(list(link)).updateMemo(memo("여기"), NewMemo("제목", "저기"))
+        }
+        assertTrue(sent.all { it.method == "GET" })
+
+        // 그 줄을 남겨 두면 나머지는 고칠 수 있다.
+        client(list(paragraph("b1", "가"), image), ok("{}"), ok("{}"))
+            .updateMemo(memo("가\n$marker"), NewMemo("제목", "나\n$marker"))
+        assertEquals("https://api.notion.com/v1/blocks/b1", sent.last().url)
+    }
+
+    @Test
+    fun `메모를 완료하거나 휴지통으로 옮긴다`() {
+        val client = client(ok("{}"), ok("{}"))
+        client.setMemoDone("m1", true)
+        client.trashMemo("m1")
+        assertJson("""{"properties":{"완료":{"checkbox":true}}}""", sent[0].body)
+        assertJson("""{"in_trash":true}""", sent[1].body)
+    }
+
+    @Test
+    fun `긴 메모는 이모지를 자르지 않고 나눠 보낸다`() {
+        val long = "가".repeat(1999) + "😀" + "나"
+        client(ok(memoPage("m1", "제목"))).addMemo("ds", NewMemo("제목", long))
+        assertTrue(sent.single().body.contains(""""${"가".repeat(1999)}""""))
+        assertTrue(sent.single().body.contains(""""😀나""""))
     }
 
     @Test

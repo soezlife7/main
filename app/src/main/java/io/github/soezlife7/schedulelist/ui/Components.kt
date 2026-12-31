@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
@@ -24,6 +25,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -73,6 +75,13 @@ fun PrimaryButton(
             Icon(painterResource(icon), contentDescription = null)
             Spacer(Modifier.width(6.dp))
         }
+        Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier.fillMaxWidth().heightIn(min = 54.dp)) {
         Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
     }
 }
@@ -191,6 +200,8 @@ fun InputField(
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     placeholder: String = "",
+    /** false면 여러 줄을 적고, 주어진 높이를 채운다. */
+    singleLine: Boolean = true,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
@@ -199,7 +210,7 @@ fun InputField(
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
-        singleLine = true,
+        singleLine = singleLine,
         textStyle = style,
         cursorBrush = SolidColor(palette.ink),
         visualTransformation = visualTransformation,
@@ -207,13 +218,14 @@ fun InputField(
         modifier = modifier.fillMaxWidth().semantics { contentDescription = label },
         decorationBox = { field ->
             Box(
-                contentAlignment = Alignment.CenterStart,
+                contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 56.dp)
                     .background(palette.surface, shape)
                     .border(2.dp, palette.ink, shape)
-                    .padding(horizontal = 16.dp),
+                    .then(if (singleLine) Modifier else Modifier.fillMaxHeight())
+                    .padding(horizontal = 16.dp, vertical = if (singleLine) 0.dp else 14.dp),
             ) {
                 if (value.isEmpty()) Text(placeholder, style = style, color = palette.muted)
                 field()

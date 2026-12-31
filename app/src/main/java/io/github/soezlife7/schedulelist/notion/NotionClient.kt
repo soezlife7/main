@@ -1,5 +1,7 @@
 package io.github.soezlife7.schedulelist.notion
 
+import io.github.soezlife7.schedulelist.schedule.Memo
+import io.github.soezlife7.schedulelist.schedule.NewMemo
 import io.github.soezlife7.schedulelist.schedule.NewSchedule
 import io.github.soezlife7.schedulelist.schedule.ScheduleItem
 import io.github.soezlife7.schedulelist.schedule.ScheduleStatus
@@ -39,6 +41,9 @@ object Props {
     val REQUIRED = mapOf(TITLE to "title", DONE to "checkbox", STATUS to "status", DATE to "date")
 }
 
+/** 앱이 메모로 쓰는 노션 데이터베이스의 이름 */
+const val MEMO_SOURCE_TITLE = "메모"
+
 data class ScheduleSource(val id: String, val title: String)
 
 /** 모든 함수는 네트워크를 기다리므로 메인 스레드에서 부르지 않는다. */
@@ -49,16 +54,240 @@ class NotionClient(
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
 ) {
     /** 연결에 공유된 것 중 일정 데이터베이스의 모양을 갖춘 것을 찾는다. */
-    fun findScheduleSources(): List<ScheduleSource> {
-        val found = pages("POST", "search") {
-            putJsonObject("filter") {
-                put("property", "object")
-                put("value", "data_source")
+    fun findScheduleSources(): List<ScheduleSource> = sharedSources().filter(::looksLikeSchedule).map {
+        ScheduleSource(it.string("id")!!, richText(it["title"]).ifBlank { UNTITLED })
+    }
+
+    /** 연결에 공유된 것 중 이름이 "메모"인 데이터베이스를 찾는다. 공유되지 않았으면 null이다. */
+    fun findMemoSource(): String? = sharedSources()
+        .find { richText(it["title"]).trim() == MEMO_SOURCE_TITLE && !looksLikeSchedule(it) }
+        ?.string("id")
+
+    private fun sharedSources(): List<JsonObject> = pages("POST", "search") {
+        putJsonObject("filter") {
+            put("property", "object")
+            put("value", "data_source")
+        }
+    }
+
+    /** 최근에 만든 메모부터. 본문은 [memoBody]로 따로 받는다. */
+    fun memos(sourceId: String): List<Memo> =
+        pages("POST", "data_sources/$sourceId/query") {
+            putJsonArray("sorts") {
+                addJsonObject {
+                    put("timestamp", "created_time")
+                    put("direction", "descending")
+                }
+            }
+        }.map(::toMemo)
+
+    /** 메모 본문을 읽기 좋은 글로 바꾼다. 글이 아닌 내용은 노션에서 보라고 표시한다. */
+    fun memoBody(pageId: String): String = memoBlocks(pageId).bodyText()
+
+    private fun List<MemoBlock>.bodyText() = joinToString("\n") { it.text }.trim('\n')
+
+    private fun memoBlocks(pageId: String): List<MemoBlock> {
+        val blocks = mutableListOf<MemoBlock>()
+        var number = 0
+        var cursor: String? = null
+        do {
+            val query = "page_size=$PAGE_SIZE" + cursor?.let { "&start_cursor=$it" }.orEmpty()
+            val response = request("GET", "blocks/$pageId/children?$query", null)
+            (response["results"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().forEach { block ->
+                val type = block.string("type")
+                number = if (type == "numbered_list_item") number + 1 else 0
+                blocks += memoBlock(block, type, number)
+            }
+            cursor = response.nextCursor()
+        } while (cursor != null)
+        return blocks
+    }
+
+    private fun memoBlock(block: JsonObject, type: String?, number: Int): MemoBlock {
+        val id = block.string("id") ?: throw unreadable()
+        if (type == "divider") return MemoBlock(id, DIVIDER_TEXT, onlyInNotion = false)
+        val content = (block[type] as? JsonObject).orEmpty()
+        val parts = content["rich_text"] as? JsonArray ?: return MemoBlock(id, ONLY_IN_NOTION, onlyInNotion = true)
+        val text = richText(parts)
+        val line = when (type) {
+            "bulleted_list_item", "toggle" -> "• $text"
+            "numbered_list_item" -> "$number. $text"
+            "to_do" -> if ((content["checked"] as? JsonPrimitive)?.booleanOrNull == true) "☑ $text" else "☐ $text"
+            else -> text
+        }
+        val hasChildren = (block["has_children"] as? JsonPrimitive)?.booleanOrNull == true
+        return MemoBlock(
+            id = id,
+            text = if (hasChildren) "$line\n$ONLY_IN_NOTION" else line,
+            onlyInNotion = hasChildren || parts.filterIsInstance<JsonObject>().any(::hasHiddenLink),
+        )
+    }
+
+    /** 글자만으로는 되살릴 수 없는 링크나 멘션 */
+    private fun hasHiddenLink(part: JsonObject): Boolean {
+        val type = part.string("type")
+        val href = part.string("href")
+        return (type != null && type != "text") || (href != null && href != part.string("plain_text"))
+    }
+
+    /** 체크만 바꾼다. 노션 메모에 "완료" 체크박스가 있어야 한다. */
+    fun setMemoDone(pageId: String, done: Boolean) {
+        request("PATCH", "pages/$pageId", buildJsonObject {
+            putJsonObject("properties") {
+                putJsonObject(Props.DONE) { put("checkbox", done) }
+            }
+        })
+    }
+
+    /** 노션 휴지통으로 옮긴다. */
+    fun trashMemo(pageId: String) {
+        request("PATCH", "pages/$pageId", buildJsonObject { put("in_trash", true) })
+    }
+
+    /**
+     * 바뀐 줄만 고친다. 새 줄을 먼저 넣고 옛 줄을 지우므로, 도중에 끊겨도 내용이 사라지지 않는다.
+     * 고치는 동안 노션에서 바뀌었거나 앱이 되살릴 수 없는 내용이 지워지게 되면 저장하지 않는다.
+     */
+    fun updateMemo(old: Memo, new: NewMemo) {
+        val blocks = if (new.body == old.body.orEmpty()) null else memoBlocks(old.id)
+        val kept = blocks?.let { changesTo(it, old, new) }
+
+        if (new.title != old.title) {
+            request("PATCH", "pages/${old.id}", buildJsonObject {
+                putJsonObject("properties") {
+                    putJsonObject("title") { putText("title", new.title) }
+                }
+            })
+        }
+        if (blocks == null || kept == null) return
+
+        val lines = new.body.bodyLines()
+        var after: String? = null
+        val added = mutableListOf<MemoLine>()
+        var line = 0
+        while (line < lines.size) {
+            val block = kept[line]?.let(blocks::get)
+            if (block == null) {
+                added += parseMemoLine(lines[line++])
+            } else {
+                insert(old.id, added, after)
+                added.clear()
+                after = block.id
+                line += block.text.lines().size
             }
         }
-        return found.filter(::looksLikeSchedule).map {
-            ScheduleSource(it.string("id")!!, richText(it["title"]).ifBlank { "(제목 없음)" })
+        insert(old.id, added, after)
+        val keptIndexes = kept.values.toSet()
+        blocks.filterIndexed { index, _ -> index !in keptIndexes }.forEach { deleteBlock(it.id) }
+    }
+
+    /** 그대로 둘 블록을 고른다. 저장하면 안 되는 때에는 예외를 던진다. */
+    private fun changesTo(blocks: List<MemoBlock>, old: Memo, new: NewMemo): Map<Int, Int> {
+        if (blocks.bodyText() != old.body.orEmpty()) {
+            throw NotionException(
+                NotionException.Kind.INVALID,
+                "그사이 노션에서 메모가 바뀌어 저장하지 않았습니다. 적은 내용을 복사해 두고 메모를 다시 열어 주세요.",
+            )
         }
+        val kept = keptBlocks(blocks.map { it.text }, new.body.bodyLines())
+        val keptIndexes = kept.values.toSet()
+        if (blocks.withIndex().any { (index, block) -> block.onlyInNotion && index !in keptIndexes }) {
+            throw NotionException(
+                NotionException.Kind.INVALID,
+                "사진, 표, 링크처럼 앱에서 되살릴 수 없는 내용이 지워지게 되어 저장하지 않았습니다. 그 줄은 노션에서 고쳐 주세요.",
+            )
+        }
+        return kept
+    }
+
+    private fun String.bodyLines() = if (isEmpty()) emptyList() else lines()
+
+    /** [after] 블록 바로 뒤에 넣는다. null이면 맨 앞에 넣는다. */
+    private fun insert(pageId: String, lines: List<MemoLine>, after: String?) {
+        var last = after
+        lines.chunked(PAGE_SIZE).forEach { chunk ->
+            val anchor = last
+            val response = request("PATCH", "blocks/$pageId/children", buildJsonObject {
+                putJsonObject("position") {
+                    if (anchor == null) {
+                        put("type", "start")
+                    } else {
+                        put("type", "after_block")
+                        putJsonObject("after_block") { put("id", anchor) }
+                    }
+                }
+                putJsonArray("children") {
+                    chunk.forEach { line ->
+                        addJsonObject {
+                            put("type", line.type)
+                            putJsonObject(line.type) {
+                                if (line.type != "divider") putText("rich_text", line.text)
+                                line.checked?.let { put("checked", it) }
+                            }
+                        }
+                    }
+                }
+            }, retryServerErrors = false)
+            val created = (response["results"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+            if (lines.size > PAGE_SIZE) last = created.getOrNull(chunk.size - 1)?.string("id") ?: throw unreadable()
+        }
+    }
+
+    private fun deleteBlock(id: String) {
+        try {
+            request("DELETE", "blocks/$id", null)
+        } catch (e: NotionException) {
+            // 다시 보낸 요청이거나 노션에서 먼저 지웠으면 이미 없는 것이 맞다.
+            if (e.kind != NotionException.Kind.NOT_FOUND) throw e
+        }
+    }
+
+    fun addMemo(sourceId: String, new: NewMemo): Memo {
+        val created = request("POST", "pages", buildJsonObject {
+            putJsonObject("parent") {
+                put("type", "data_source_id")
+                put("data_source_id", sourceId)
+            }
+            putJsonObject("properties") {
+                // 제목 속성은 이름과 상관없이 "title"이라는 ID로 쓸 수 있다.
+                putJsonObject("title") { putText("title", new.title) }
+            }
+            if (new.body.isNotEmpty()) {
+                putJsonArray("children") {
+                    addJsonObject {
+                        put("type", "paragraph")
+                        putJsonObject("paragraph") { putText("rich_text", new.body) }
+                    }
+                }
+            }
+        }, retryServerErrors = false)
+        return toMemo(created).copy(title = new.title, body = new.body)
+    }
+
+    /** 노션은 글 한 조각을 2000자까지만 받으므로 나눠 넣는다. 이모지 가운데는 자르지 않는다. */
+    private fun JsonObjectBuilder.putText(key: String, text: String) {
+        putJsonArray(key) {
+            var from = 0
+            while (from < text.length) {
+                var to = minOf(from + MAX_TEXT, text.length)
+                if (to < text.length && text[to - 1].isHighSurrogate()) to--
+                val part = text.substring(from, to)
+                addJsonObject { putJsonObject("text") { put("content", part) } }
+                from = to
+            }
+        }
+    }
+
+    private fun toMemo(page: JsonObject): Memo {
+        val title = (page["properties"] as? JsonObject).orEmpty().values
+            .firstNotNullOfOrNull { (it as? JsonObject)?.get("title") }
+        return Memo(
+            id = page.string("id") ?: throw unreadable(),
+            title = richText(title).ifBlank { UNTITLED },
+            created = page.string("created_time")?.let(::toLocalDate) ?: throw unreadable(),
+            isDone = (((page["properties"] as? JsonObject)?.get(Props.DONE) as? JsonObject)
+                ?.get("checkbox") as? JsonPrimitive)?.booleanOrNull == true,
+        )
     }
 
     /** 체크도 안 되고 상태도 완료가 아닌 일정 전체. 노션의 "남은 할 일" 보기와 같은 조건이다. */
@@ -162,10 +391,14 @@ class NotionClient(
                 cursor?.let { put("start_cursor", it) }
             })
             (response["results"] as? JsonArray)?.filterIsInstance<JsonObject>()?.let(all::addAll)
-            val more = (response["has_more"] as? JsonPrimitive)?.booleanOrNull == true
-            cursor = if (more) response.string("next_cursor") else null
+            cursor = response.nextCursor()
         } while (cursor != null)
         return all
+    }
+
+    private fun JsonObject.nextCursor(): String? {
+        val more = (this["has_more"] as? JsonPrimitive)?.booleanOrNull == true
+        return if (more) string("next_cursor") else null
     }
 
     /**
@@ -199,7 +432,9 @@ class NotionClient(
         Json.parseToJsonElement(text) as? JsonObject
     } catch (_: SerializationException) {
         null
-    } ?: throw NotionException(NotionException.Kind.TEMPORARY, "노션 응답을 읽지 못했습니다.")
+    } ?: throw unreadable()
+
+    private fun unreadable() = NotionException(NotionException.Kind.TEMPORARY, "노션 응답을 읽지 못했습니다.")
 
     private fun error(response: HttpResponse): NotionException {
         val (kind, message) = when (response.code) {
@@ -220,10 +455,8 @@ class NotionClient(
 
         val date = value(Props.DATE, "date") as? JsonObject
         return ScheduleItem(
-            id = page.string("id") ?: throw NotionException(
-                NotionException.Kind.TEMPORARY, "노션 응답을 읽지 못했습니다.",
-            ),
-            title = richText(value(Props.TITLE, "title")).ifBlank { "(제목 없음)" },
+            id = page.string("id") ?: throw unreadable(),
+            title = richText(value(Props.TITLE, "title")).ifBlank { UNTITLED },
             start = date?.string("start")?.let(::toLocalDate),
             end = date?.string("end")?.let(::toLocalDate),
             status = if ((value(Props.DONE, "checkbox") as? JsonPrimitive)?.booleanOrNull == true) {
@@ -260,6 +493,9 @@ class NotionClient(
          */
         const val API_VERSION = "2026-03-11"
         private const val PAGE_SIZE = 100
+        private const val MAX_TEXT = 2000
+        private const val UNTITLED = "(제목 없음)"
+        private const val ONLY_IN_NOTION = "(노션에서 볼 수 있는 내용이 더 있습니다)"
         private const val MAX_RETRIES = 2
         private const val MAX_WAIT_SECONDS = 10L
     }

@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.soezlife7.schedulelist.R
+import io.github.soezlife7.schedulelist.schedule.Memo
 import io.github.soezlife7.schedulelist.schedule.ScheduleItem
 import io.github.soezlife7.schedulelist.schedule.ScheduleTab
 import io.github.soezlife7.schedulelist.schedule.daysLate
@@ -51,13 +52,18 @@ data class Notice(val text: String, val isError: Boolean)
 @Composable
 fun ListPane(
     openItems: List<ScheduleItem>,
+    memos: List<Memo>,
+    /** 노션의 메모를 연결에 공유하지 않았으면 false */
+    memosShared: Boolean,
     today: LocalDate,
     notice: Notice,
     tab: ScheduleTab,
     onTabChange: (ScheduleTab) -> Unit,
-    /** 펼친 화면에서 오른쪽에 보이는 일정 */
+    /** 펼친 화면에서 오른쪽에 보이는 일정이나 메모 */
     highlightedId: String?,
     onSelect: (ScheduleItem) -> Unit,
+    onSelectMemo: (Memo) -> Unit,
+    onMemoDoneChange: (Memo, Boolean) -> Unit,
     onDoneChange: (ScheduleItem, Boolean) -> Unit,
     onRefresh: (() -> Unit)?,
     onConnect: () -> Unit,
@@ -66,7 +72,7 @@ fun ListPane(
 ) {
     Column(modifier.padding(start = 20.dp, end = 16.dp)) {
         Header(today, notice, onRefresh, onConnect)
-        Tabs(openItems, today, tab, onTabChange)
+        Tabs(openItems, memos, today, tab, onTabChange)
 
         val rows = itemsIn(tab, openItems, today)
         val later = if (tab == ScheduleTab.THIS_WEEK) itemsAfterThisWeek(openItems, today) else emptyList()
@@ -80,10 +86,15 @@ fun ListPane(
                     onDoneChange = { onDoneChange(item, it) },
                 )
             }
-            if (rows.isEmpty()) {
+            val empty = when {
+                tab != ScheduleTab.MEMO -> R.string.list_empty.takeIf { rows.isEmpty() }
+                !memosShared -> R.string.memo_not_shared
+                else -> R.string.memo_empty.takeIf { memos.isEmpty() }
+            }
+            if (empty != null) {
                 item(key = "empty") {
                     Text(
-                        text = stringResource(R.string.list_empty),
+                        text = stringResource(empty),
                         color = palette.muted,
                         fontSize = 16.sp,
                         textAlign = TextAlign.Center,
@@ -91,17 +102,34 @@ fun ListPane(
                     )
                 }
             }
+            if (tab == ScheduleTab.MEMO) {
+                val card: @Composable (Memo) -> Unit = { memo ->
+                    MemoCard(
+                        memo = memo,
+                        highlighted = memo.id == highlightedId,
+                        onClick = { onSelectMemo(memo) },
+                        onDoneChange = { onMemoDoneChange(memo, it) },
+                    )
+                }
+                val (done, open) = memos.partition { it.isDone }
+                items(open, key = { it.id }) { card(it) }
+                if (done.isNotEmpty()) {
+                    item(key = "done") { SectionHeading(stringResource(R.string.section_done, done.size)) }
+                    items(done, key = { it.id }) { card(it) }
+                }
+            }
             days(rows, today, row)
             if (later.isNotEmpty()) {
-                item(key = "later") { LaterHeading() }
+                item(key = "later") { SectionHeading(stringResource(R.string.section_later)) }
                 // 다른 달의 날짜가 섞이므로 날짜 칸에 달도 적는다.
                 days(later, today, row, showMonth = true)
             }
         }
         PrimaryButton(
-            text = stringResource(R.string.add),
+            text = stringResource(if (tab == ScheduleTab.MEMO) R.string.add_memo else R.string.add),
             icon = R.drawable.ic_add,
             onClick = onAdd,
+            enabled = tab != ScheduleTab.MEMO || memosShared,
             modifier = Modifier.padding(top = 12.dp, bottom = 16.dp),
         )
     }
@@ -138,7 +166,13 @@ private fun Header(today: LocalDate, notice: Notice, onRefresh: (() -> Unit)?, o
 }
 
 @Composable
-private fun Tabs(items: List<ScheduleItem>, today: LocalDate, selected: ScheduleTab, onSelect: (ScheduleTab) -> Unit) {
+private fun Tabs(
+    items: List<ScheduleItem>,
+    memos: List<Memo>,
+    today: LocalDate,
+    selected: ScheduleTab,
+    onSelect: (ScheduleTab) -> Unit,
+) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier
@@ -150,17 +184,20 @@ private fun Tabs(items: List<ScheduleItem>, today: LocalDate, selected: Schedule
     ) {
         TabTitles.forEach { (tab, title) ->
             val on = tab == selected
+            val name = stringResource(title)
+            val count = if (tab == ScheduleTab.MEMO) memos.count { !it.isDone } else itemsIn(tab, items, today).size
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .weight(1f)
+                    // 네 탭이 좁은 화면에도 들어가도록 이름이 긴 탭을 넓게 잡는다.
+                    .weight(name.length + 2f)
                     .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (on) palette.ink else palette.track)
                     .selectable(selected = on, role = Role.Tab) { onSelect(tab) },
             ) {
                 Text(
-                    text = "${stringResource(title)} ${itemsIn(tab, items, today).size}",
+                    text = "$name $count",
                     color = if (on) palette.onInk else palette.ink,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -172,9 +209,9 @@ private fun Tabs(items: List<ScheduleItem>, today: LocalDate, selected: Schedule
 }
 
 @Composable
-private fun LaterHeading() {
+private fun SectionHeading(text: String) {
     Text(
-        text = stringResource(R.string.section_later),
+        text = text,
         color = palette.muted,
         fontSize = 14.sp,
         lineHeight = 20.sp,

@@ -2,14 +2,11 @@ package io.github.soezlife7.schedulelist.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -44,7 +41,7 @@ fun ConnectScreen(viewModel: ScheduleViewModel, onClose: () -> Unit, modifier: M
             if (sync.unsentIds.isNotEmpty()) {
                 FormMessage(stringResource(R.string.disconnect_pending, sync.unsentIds.size))
             }
-            SecondaryButton(stringResource(R.string.disconnect), !viewModel.busy, viewModel::disconnect)
+            SecondaryButton(stringResource(R.string.disconnect), viewModel::disconnect, enabled = !viewModel.busy)
         } else {
             Body(stringResource(R.string.connect_help))
             InputField(
@@ -66,7 +63,11 @@ fun ConnectScreen(viewModel: ScheduleViewModel, onClose: () -> Unit, modifier: M
             } else {
                 Body(stringResource(R.string.connect_choose))
                 viewModel.sources.forEach { source ->
-                    SecondaryButton(source.title, !viewModel.busy) { viewModel.choose(source, onConnected = onClose) }
+                    SecondaryButton(
+                        text = source.title,
+                        onClick = { viewModel.choose(source, onConnected = onClose) },
+                        enabled = !viewModel.busy,
+                    )
                 }
             }
         }
@@ -76,11 +77,4 @@ fun ConnectScreen(viewModel: ScheduleViewModel, onClose: () -> Unit, modifier: M
 @Composable
 private fun Body(text: String, weight: FontWeight = FontWeight.Normal) {
     Text(text, color = palette.ink, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = weight)
-}
-
-@Composable
-private fun SecondaryButton(text: String, enabled: Boolean, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
-        Text(text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-    }
 }
