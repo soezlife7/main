@@ -86,6 +86,20 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
         onSaved(repository.addMemo(new))
     }
 
+    fun setMemoDone(id: String, done: Boolean) {
+        viewModelScope.launch { repository.setMemoDone(id, done) }
+    }
+
+    fun updateMemo(old: Memo, new: NewMemo, onSaved: () -> Unit) = run(offline = R.string.edit_unknown) {
+        repository.updateMemo(old, new)
+        onSaved()
+    }
+
+    fun deleteMemo(id: String, onDeleted: () -> Unit) = run(offline = R.string.connect_offline) {
+        repository.deleteMemo(id)
+        onDeleted()
+    }
+
     /** 본문을 받지 못했으면 그 이유를 돌려준다. */
     suspend fun loadMemo(id: String): String? = try {
         repository.loadMemo(id)

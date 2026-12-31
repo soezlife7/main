@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,6 +47,7 @@ import io.github.soezlife7.schedulelist.notion.SyncState
 import io.github.soezlife7.schedulelist.schedule.Memo
 import io.github.soezlife7.schedulelist.schedule.ScheduleItem
 import io.github.soezlife7.schedulelist.schedule.ScheduleTab
+import io.github.soezlife7.schedulelist.schedule.fullText
 import io.github.soezlife7.schedulelist.schedule.homeTab
 import io.github.soezlife7.schedulelist.schedule.itemsAfterThisWeek
 import io.github.soezlife7.schedulelist.schedule.itemsIn
@@ -56,12 +58,18 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 
 /** 이 너비부터 목록과 상세를 나란히 보여준다. 폴드7의 접은 화면은 이보다 좁고 펼친 화면은 넓다. */
 private val TwoPaneMinWidth = 600.dp
 
 /** 시안의 펼친 화면에서 목록이 차지하는 너비 */
 private val ListPaneMaxWidth = 371.dp
+
+private val MemoSaver = Saver<Memo?, String>(
+    save = { memo -> memo?.let { Json.encodeToString(it) } },
+    restore = { Json.decodeFromString<Memo>(it) },
+)
 
 /** 위젯에서 앱을 열며 바로 보여 달라고 한 화면 */
 sealed interface OpenRequest {
@@ -70,7 +78,7 @@ sealed interface OpenRequest {
     data class ShowMemo(val id: String) : OpenRequest
 }
 
-private enum class AddForm { SCHEDULE, MEMO }
+private enum class AddForm { SCHEDULE, MEMO, EDIT_MEMO }
 
 @Composable
 fun ScheduleApp(
@@ -107,6 +115,8 @@ fun ScheduleApp(
     var connecting by rememberSaveable { mutableStateOf(false) }
     var draft by rememberSaveable { mutableStateOf(emptyDraft(today)) }
     var memoDraft by rememberSaveable { mutableStateOf("") }
+    /** 고치기 시작할 때의 메모. 그사이 노션에서 바뀌었는지 비교한다. */
+    var editedMemo by rememberSaveable(stateSaver = MemoSaver) { mutableStateOf<Memo?>(null) }
 
     val toasts = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -124,6 +134,10 @@ fun ScheduleApp(
     val setDone = { item: ScheduleItem, done: Boolean ->
         viewModel.setDone(item.id, done)
         toast(if (done) R.string.toast_done else R.string.toast_undone) { viewModel.setStatus(item.id, item.status) }
+    }
+    val setMemoDone = { memo: Memo, done: Boolean ->
+        viewModel.setMemoDone(memo.id, done)
+        toast(if (done) R.string.toast_done else R.string.toast_undone) { viewModel.setMemoDone(memo.id, !done) }
     }
     val startAdding = { form: AddForm ->
         viewModel.clearForm()
@@ -161,7 +175,7 @@ fun ScheduleApp(
         val chosenMemo = memos.find { it.id == selectedMemoId }.takeIf { inMemos }
         // 펼친 화면의 오른쪽이 비지 않도록, 고른 것이 없으면 오늘 일정이나 목록의 첫 줄을 보여준다.
         val shown = chosen ?: if (twoPane) firstToShow(openItems, tab, today) else null
-        val shownMemo = chosenMemo ?: memos.firstOrNull().takeIf { twoPane && inMemos }
+        val shownMemo = chosenMemo ?: (memos.find { !it.isDone } ?: memos.firstOrNull()).takeIf { twoPane && inMemos }
         val closeDetail = {
             selectedId = null
             selectedMemoId = null
@@ -192,6 +206,7 @@ fun ScheduleApp(
                     closeForm()
                     selectedMemoId = it.id
                 },
+                onMemoDoneChange = setMemoDone,
                 onDoneChange = setDone,
                 onRefresh = if (connection == null) null else viewModel::refresh,
                 onConnect = { connecting = true },
@@ -200,7 +215,8 @@ fun ScheduleApp(
             )
         }
         val addMemo: @Composable (Modifier) -> Unit = { modifier ->
-            AddMemoPane(
+            MemoFormPane(
+                title = stringResource(R.string.add_memo),
                 text = memoDraft,
                 onTextChange = { memoDraft = it },
                 busy = viewModel.busy,
@@ -211,6 +227,24 @@ fun ScheduleApp(
                         tab = ScheduleTab.MEMO
                         selectedMemoId = saved.id.takeIf { twoPane }
                         toast(R.string.toast_memo_added)
+                    }
+                },
+                modifier = modifier,
+            )
+        }
+        val editMemo: @Composable (Modifier) -> Unit = { modifier ->
+            MemoFormPane(
+                title = stringResource(R.string.edit_memo),
+                text = memoDraft,
+                onTextChange = { memoDraft = it },
+                busy = viewModel.busy,
+                message = viewModel.message,
+                onSave = { new ->
+                    editedMemo?.let { old ->
+                        viewModel.updateMemo(old, new) {
+                            closeForm()
+                            toast(R.string.toast_memo_saved)
+                        }
                     }
                 },
                 modifier = modifier,
@@ -236,7 +270,25 @@ fun ScheduleApp(
             )
         }
         val memoDetail: @Composable (Memo, Modifier) -> Unit = { memo, modifier ->
-            MemoDetailPane(memo, viewModel::loadMemo, modifier)
+            MemoDetailPane(
+                memo = memo,
+                load = viewModel::loadMemo,
+                busy = viewModel.busy,
+                message = viewModel.message,
+                onEdit = {
+                    startAdding(AddForm.EDIT_MEMO)
+                    selectedMemoId = memo.id
+                    editedMemo = memo
+                    memoDraft = memo.fullText
+                },
+                onDelete = {
+                    viewModel.deleteMemo(memo.id) {
+                        selectedMemoId = null
+                        toast(R.string.toast_memo_deleted)
+                    }
+                },
+                modifier = modifier,
+            )
         }
         val detail: @Composable (ScheduleItem, Modifier) -> Unit = { item, modifier ->
             DetailPane(
@@ -280,6 +332,7 @@ fun ScheduleApp(
                     when {
                         adding == AddForm.SCHEDULE -> addSchedule(Modifier.fillMaxSize())
                         adding == AddForm.MEMO -> addMemo(Modifier.fillMaxSize())
+                        adding == AddForm.EDIT_MEMO -> editMemo(Modifier.fillMaxSize())
                         shown != null -> detail(shown, Modifier.fillMaxSize())
                         shownMemo != null -> memoDetail(shownMemo, Modifier.fillMaxSize())
                         else -> EmptyDetail()
@@ -288,6 +341,7 @@ fun ScheduleApp(
             }
             adding == AddForm.SCHEDULE -> SinglePage(onBack = closeForm) { addSchedule(it) }
             adding == AddForm.MEMO -> SinglePage(onBack = closeForm) { addMemo(it) }
+            adding == AddForm.EDIT_MEMO -> SinglePage(onBack = closeForm) { editMemo(it) }
             shown != null -> SinglePage(onBack = closeDetail) { detail(shown, it) }
             shownMemo != null -> SinglePage(onBack = closeDetail) { memoDetail(shownMemo, it) }
             else -> list(Modifier.fillMaxSize())

@@ -77,7 +77,11 @@ class DeviceTest {
                 ScheduleItem("4", "예시: 끝낸 일", ScheduleStatus.DONE, start = today),
                 ScheduleItem("5", "예시: 다음 달 일정", start = today.plusDays(30)),
             ),
-            memos = listOf(Memo("m1", "예시: 책에서 본 문장", today), Memo("m2", "예시: 선물 아이디어", today.minusDays(4))),
+            memos = listOf(
+                Memo("m1", "예시: 책에서 본 문장", today),
+                Memo("m2", "예시: 끝낸 메모", today.minusDays(2), isDone = true),
+                Memo("m3", "예시: 선물 아이디어", today.minusDays(4)),
+            ),
         )
     }
 
@@ -106,7 +110,7 @@ class DeviceTest {
     @Test
     fun widgetShowsMemoTab() {
         val texts = render("widget-memo", sample, ScheduleTab.MEMO)
-        listOf("예시: 책에서 본 문장", "예시: 선물 아이디어").forEach { assertTrue("$it 이(가) 없음: $texts", it in texts) }
+        listOf("메모 2", "예시: 책에서 본 문장", "예시: 선물 아이디어", "완료됨 1", "예시: 끝낸 메모").forEach { assertTrue("$it 이(가) 없음: $texts", it in texts) }
         assertFalse("예시: 화분 물 주기" in texts)
     }
 

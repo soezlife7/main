@@ -44,7 +44,7 @@ class NotionScheduleRepository(
 
     override val items: Flow<List<ScheduleItem>> = state.map { it.visibleItems }
 
-    override val memos: Flow<List<Memo>> = state.map { it.memos }
+    override val memos: Flow<List<Memo>> = state.map { it.visibleMemos }
 
     /** 토큰을 확인하고 일정 데이터베이스 후보를 돌려준다. 아직 저장하지 않는다. */
     suspend fun findSources(token: String): List<ScheduleSource> =
@@ -135,6 +135,31 @@ class NotionScheduleRepository(
         return memo
     }
 
+    override suspend fun setMemoDone(id: String, done: Boolean) {
+        update { state -> state.copy(pendingMemoDone = state.pendingMemoDone + (id to done), error = null) }
+        onLocalChange()
+    }
+
+    override suspend fun updateMemo(old: Memo, new: NewMemo) {
+        val token = requireConnection().token
+        withContext(io) { client(token).updateMemo(old, new) }
+        update { state ->
+            state.copy(
+                memos = state.memos.map { if (it.id == old.id) it.copy(title = new.title, body = new.body) else it },
+            )
+        }
+        onLocalChange()
+    }
+
+    override suspend fun deleteMemo(id: String) {
+        val token = requireConnection().token
+        withContext(io) { client(token).trashMemo(id) }
+        update { state ->
+            state.copy(memos = state.memos.filter { it.id != id }, pendingMemoDone = state.pendingMemoDone - id)
+        }
+        onLocalChange()
+    }
+
     private fun requireConnection(): NotionConnection = connections.connection.value
         ?: throw NotionException(NotionException.Kind.UNAUTHORIZED, "노션이 연결되지 않았습니다.")
 
@@ -190,7 +215,7 @@ class NotionScheduleRepository(
         return foundId to client.memos(foundId)
     }
 
-    /** 밀린 상태와 우선순위를 보낸다. 노션이 거절한 변경이 있으면 그 이유를 돌려준다. */
+    /** 밀린 상태, 우선순위, 메모 완료를 보낸다. 노션이 거절한 변경이 있으면 그 이유를 돌려준다. */
     private suspend fun pushPending(client: NotionClient): String? {
         var rejected: String? = null
         for ((id, status) in state.value.pending) {
@@ -217,6 +242,18 @@ class NotionScheduleRepository(
                     )
                 },
                 undone = { state -> state.copy(pendingPriority = state.pendingPriority.withoutSent(id, priority)) },
+            )?.let { rejected = it }
+        }
+        for ((id, done) in state.value.pendingMemoDone) {
+            push(
+                send = { client.setMemoDone(id, done) },
+                sent = { state ->
+                    state.copy(
+                        memos = state.memos.map { if (it.id == id) it.copy(isDone = done) else it },
+                        pendingMemoDone = state.pendingMemoDone.withoutSent(id, done),
+                    )
+                },
+                undone = { state -> state.copy(pendingMemoDone = state.pendingMemoDone.withoutSent(id, done)) },
             )?.let { rejected = it }
         }
         return rejected

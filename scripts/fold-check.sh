@@ -79,6 +79,12 @@ adb shell wm size 1080x2520
 check folded-memo-again "예시: 책에서 본 문장"
 tap folded-memo-again "예시: 책에서 본 문장"
 check folded-memo-detail "천천히 가도"
+tap folded-memo-detail 'text="삭제"'
+check folded-memo-delete "이 메모를 삭제할까요"
+adb shell input keyevent BACK
+check folded-memo-detail-again 'text="수정"'
+tap folded-memo-detail-again 'text="수정"'
+check folded-memo-edit "메모 수정"
 adb shell am start -W -n "$app/.MainActivity" --ez add_memo true
 check folded-memo-add "첫 줄이 노션 메모의 제목"
 

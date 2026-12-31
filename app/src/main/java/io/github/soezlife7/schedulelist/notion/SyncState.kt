@@ -29,6 +29,8 @@ data class SyncState(
     val pendingPriority: Map<String, String?> = emptyMap(),
     val completed: Map<String, Completed> = emptyMap(),
     val memos: List<Memo> = emptyList(),
+    /** 아직 노션에 보내지 못한 메모 완료 */
+    val pendingMemoDone: Map<String, Boolean> = emptyMap(),
     /** 노션 "메모" 데이터베이스. 연결에 공유되지 않았거나 아직 찾지 못했으면 null이다. */
     val memoSourceId: String? = null,
     val syncedAt: Long? = null,
@@ -42,13 +44,19 @@ data class SyncState(
             )
         }
 
-    /** 아직 노션에 보내지 못한 변경이 있는 일정 */
-    val unsentIds: Set<String> get() = pending.keys + pendingPriority.keys
+    val visibleMemos: List<Memo>
+        get() = memos.map { it.copy(isDone = pendingMemoDone[it.id] ?: it.isDone) }
+
+    /** 아직 노션에 보내지 못한 변경이 있는 일정과 메모 */
+    val unsentIds: Set<String> get() = pending.keys + pendingPriority.keys + pendingMemoDone.keys
 }
 
 class SyncStateFile(private val file: File) {
+    /** 다른 버전이 저장한 모르는 값 때문에 보내지 못한 변경까지 잃지 않게 한다. */
+    private val json = Json { ignoreUnknownKeys = true }
+
     fun read(): SyncState = try {
-        Json.decodeFromString(file.readText())
+        json.decodeFromString(file.readText())
     } catch (_: IOException) {
         SyncState()
     } catch (_: SerializationException) {
@@ -58,7 +66,7 @@ class SyncStateFile(private val file: File) {
     /** 쓰는 도중 앱이 꺼져도 이전 내용이 남도록 새 파일에 쓰고 바꿔치기한다. */
     fun write(state: SyncState) {
         val temporary = File(file.path + ".tmp")
-        temporary.writeText(Json.encodeToString(state))
+        temporary.writeText(json.encodeToString(state))
         if (!temporary.renameTo(file)) throw IOException("일정을 휴대폰에 저장하지 못했습니다.")
     }
 

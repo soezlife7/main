@@ -26,6 +26,14 @@ interface ScheduleRepository {
 
     /** 저장이 확인된 뒤에 돌아온다. 실패하면 예외를 던진다. */
     suspend fun addMemo(new: NewMemo): Memo
+
+    suspend fun setMemoDone(id: String, done: Boolean)
+
+    /** [old]는 고치기 시작할 때의 메모다. 저장이 확인된 뒤에 돌아온다. 실패하면 예외를 던진다. */
+    suspend fun updateMemo(old: Memo, new: NewMemo)
+
+    /** 노션 휴지통으로 옮긴다. 실패하면 예외를 던진다. */
+    suspend fun deleteMemo(id: String)
 }
 
 /** 접거나 펼칠 때 입력하던 내용을 저장해야 해서 Serializable이다. */

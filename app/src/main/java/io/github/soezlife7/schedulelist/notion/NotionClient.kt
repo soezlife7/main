@@ -82,8 +82,12 @@ class NotionClient(
         }.map(::toMemo)
 
     /** 메모 본문을 읽기 좋은 글로 바꾼다. 글이 아닌 내용은 노션에서 보라고 표시한다. */
-    fun memoBody(pageId: String): String {
-        val lines = mutableListOf<String>()
+    fun memoBody(pageId: String): String = memoBlocks(pageId).bodyText()
+
+    private fun List<MemoBlock>.bodyText() = joinToString("\n") { it.text }.trim('\n')
+
+    private fun memoBlocks(pageId: String): List<MemoBlock> {
+        val blocks = mutableListOf<MemoBlock>()
         var number = 0
         var cursor: String? = null
         do {
@@ -92,17 +96,19 @@ class NotionClient(
             (response["results"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().forEach { block ->
                 val type = block.string("type")
                 number = if (type == "numbered_list_item") number + 1 else 0
-                lines += blockText(block, type, number)
+                blocks += memoBlock(block, type, number)
             }
             cursor = response.nextCursor()
         } while (cursor != null)
-        return lines.joinToString("\n").trim('\n')
+        return blocks
     }
 
-    private fun blockText(block: JsonObject, type: String?, number: Int): String {
+    private fun memoBlock(block: JsonObject, type: String?, number: Int): MemoBlock {
+        val id = block.string("id") ?: throw unreadable()
+        if (type == "divider") return MemoBlock(id, DIVIDER_TEXT, onlyInNotion = false)
         val content = (block[type] as? JsonObject).orEmpty()
-        val text = content["rich_text"]?.let(::richText)
-            ?: return if (type == "divider") "―――" else ONLY_IN_NOTION
+        val parts = content["rich_text"] as? JsonArray ?: return MemoBlock(id, ONLY_IN_NOTION, onlyInNotion = true)
+        val text = richText(parts)
         val line = when (type) {
             "bulleted_list_item", "toggle" -> "• $text"
             "numbered_list_item" -> "$number. $text"
@@ -110,7 +116,130 @@ class NotionClient(
             else -> text
         }
         val hasChildren = (block["has_children"] as? JsonPrimitive)?.booleanOrNull == true
-        return if (hasChildren) "$line\n$ONLY_IN_NOTION" else line
+        return MemoBlock(
+            id = id,
+            text = if (hasChildren) "$line\n$ONLY_IN_NOTION" else line,
+            onlyInNotion = hasChildren || parts.filterIsInstance<JsonObject>().any(::hasHiddenLink),
+        )
+    }
+
+    /** 글자만으로는 되살릴 수 없는 링크나 멘션 */
+    private fun hasHiddenLink(part: JsonObject): Boolean {
+        val type = part.string("type")
+        val href = part.string("href")
+        return (type != null && type != "text") || (href != null && href != part.string("plain_text"))
+    }
+
+    /** 체크만 바꾼다. 노션 메모에 "완료" 체크박스가 있어야 한다. */
+    fun setMemoDone(pageId: String, done: Boolean) {
+        request("PATCH", "pages/$pageId", buildJsonObject {
+            putJsonObject("properties") {
+                putJsonObject(Props.DONE) { put("checkbox", done) }
+            }
+        })
+    }
+
+    /** 노션 휴지통으로 옮긴다. */
+    fun trashMemo(pageId: String) {
+        request("PATCH", "pages/$pageId", buildJsonObject { put("in_trash", true) })
+    }
+
+    /**
+     * 바뀐 줄만 고친다. 새 줄을 먼저 넣고 옛 줄을 지우므로, 도중에 끊겨도 내용이 사라지지 않는다.
+     * 고치는 동안 노션에서 바뀌었거나 앱이 되살릴 수 없는 내용이 지워지게 되면 저장하지 않는다.
+     */
+    fun updateMemo(old: Memo, new: NewMemo) {
+        val blocks = if (new.body == old.body.orEmpty()) null else memoBlocks(old.id)
+        val kept = blocks?.let { changesTo(it, old, new) }
+
+        if (new.title != old.title) {
+            request("PATCH", "pages/${old.id}", buildJsonObject {
+                putJsonObject("properties") {
+                    putJsonObject("title") { putText("title", new.title) }
+                }
+            })
+        }
+        if (blocks == null || kept == null) return
+
+        val lines = new.body.bodyLines()
+        var after: String? = null
+        val added = mutableListOf<MemoLine>()
+        var line = 0
+        while (line < lines.size) {
+            val block = kept[line]?.let(blocks::get)
+            if (block == null) {
+                added += parseMemoLine(lines[line++])
+            } else {
+                insert(old.id, added, after)
+                added.clear()
+                after = block.id
+                line += block.text.lines().size
+            }
+        }
+        insert(old.id, added, after)
+        val keptIndexes = kept.values.toSet()
+        blocks.filterIndexed { index, _ -> index !in keptIndexes }.forEach { deleteBlock(it.id) }
+    }
+
+    /** 그대로 둘 블록을 고른다. 저장하면 안 되는 때에는 예외를 던진다. */
+    private fun changesTo(blocks: List<MemoBlock>, old: Memo, new: NewMemo): Map<Int, Int> {
+        if (blocks.bodyText() != old.body.orEmpty()) {
+            throw NotionException(
+                NotionException.Kind.INVALID,
+                "그사이 노션에서 메모가 바뀌어 저장하지 않았습니다. 적은 내용을 복사해 두고 메모를 다시 열어 주세요.",
+            )
+        }
+        val kept = keptBlocks(blocks.map { it.text }, new.body.bodyLines())
+        val keptIndexes = kept.values.toSet()
+        if (blocks.withIndex().any { (index, block) -> block.onlyInNotion && index !in keptIndexes }) {
+            throw NotionException(
+                NotionException.Kind.INVALID,
+                "사진, 표, 링크처럼 앱에서 되살릴 수 없는 내용이 지워지게 되어 저장하지 않았습니다. 그 줄은 노션에서 고쳐 주세요.",
+            )
+        }
+        return kept
+    }
+
+    private fun String.bodyLines() = if (isEmpty()) emptyList() else lines()
+
+    /** [after] 블록 바로 뒤에 넣는다. null이면 맨 앞에 넣는다. */
+    private fun insert(pageId: String, lines: List<MemoLine>, after: String?) {
+        var last = after
+        lines.chunked(PAGE_SIZE).forEach { chunk ->
+            val anchor = last
+            val response = request("PATCH", "blocks/$pageId/children", buildJsonObject {
+                putJsonObject("position") {
+                    if (anchor == null) {
+                        put("type", "start")
+                    } else {
+                        put("type", "after_block")
+                        putJsonObject("after_block") { put("id", anchor) }
+                    }
+                }
+                putJsonArray("children") {
+                    chunk.forEach { line ->
+                        addJsonObject {
+                            put("type", line.type)
+                            putJsonObject(line.type) {
+                                if (line.type != "divider") putText("rich_text", line.text)
+                                line.checked?.let { put("checked", it) }
+                            }
+                        }
+                    }
+                }
+            }, retryServerErrors = false)
+            val created = (response["results"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+            if (lines.size > PAGE_SIZE) last = created.getOrNull(chunk.size - 1)?.string("id") ?: throw unreadable()
+        }
+    }
+
+    private fun deleteBlock(id: String) {
+        try {
+            request("DELETE", "blocks/$id", null)
+        } catch (e: NotionException) {
+            // 다시 보낸 요청이거나 노션에서 먼저 지웠으면 이미 없는 것이 맞다.
+            if (e.kind != NotionException.Kind.NOT_FOUND) throw e
+        }
     }
 
     fun addMemo(sourceId: String, new: NewMemo): Memo {
@@ -156,7 +285,8 @@ class NotionClient(
             id = page.string("id") ?: throw unreadable(),
             title = richText(title).ifBlank { UNTITLED },
             created = page.string("created_time")?.let(::toLocalDate) ?: throw unreadable(),
-            url = page.string("url"),
+            isDone = (((page["properties"] as? JsonObject)?.get(Props.DONE) as? JsonObject)
+                ?.get("checkbox") as? JsonPrimitive)?.booleanOrNull == true,
         )
     }
 

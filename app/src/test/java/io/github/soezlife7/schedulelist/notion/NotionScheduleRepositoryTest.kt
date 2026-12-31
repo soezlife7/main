@@ -50,10 +50,18 @@ class NotionScheduleRepositoryTest {
         var duringPatch: () -> Unit = {}
         var memoSource: String? = null
         val memos = mutableListOf("m1")
+        val doneMemos = mutableSetOf<String>()
 
         override fun send(method: String, url: String, headers: Map<String, String>, body: String?): HttpResponse {
             if (offline) throw IOException("offline")
             return when {
+                "/pages/m" in url -> {
+                    val id = url.substringAfterLast('/')
+                    if ("in_trash" in body!!) memos -= id
+                    if ("\"checkbox\":true" in body) doneMemos += id
+                    if ("\"checkbox\":false" in body) doneMemos -= id
+                    HttpResponse(200, "{}")
+                }
                 method == "PATCH" -> {
                     patches++
                     if (patchCode == 200) {
@@ -73,7 +81,7 @@ class NotionScheduleRepositoryTest {
                 )
                 "/blocks/" in url -> HttpResponse(
                     200,
-                    """{"results":[{"type":"paragraph","paragraph":{"rich_text":[{"plain_text":"본문"}]}}]}""",
+                    """{"results":[{"id":"b1","type":"paragraph","paragraph":{"rich_text":[{"plain_text":"본문"}]}}]}""",
                 )
                 "/data_sources/memo" in url ->
                     if (memoSource != null && memoSource!! in url) {
@@ -97,7 +105,7 @@ class NotionScheduleRepositoryTest {
         }
 
         private fun memo(id: String) = """{"id":"$id","created_time":"2026-12-29T03:00:00.000Z","properties":{
-            "이름":{"title":[{"plain_text":"예시 $id"}]}}}"""
+            "완료":{"checkbox":${id in doneMemos}},"이름":{"title":[{"plain_text":"예시 $id"}]}}}"""
 
         private fun page(id: String) = """{"id":"$id","properties":{
             "할 일":{"title":[{"plain_text":"예시 $id"}]},
@@ -252,7 +260,7 @@ class NotionScheduleRepositoryTest {
     @Test
     fun `이전 버전이 저장한 파일도 읽는다`() {
         val file = File(folder.root, "old.json")
-        file.writeText("""{"items":[{"id":"x","title":"예시"}],"pending":{"x":"DONE"},"syncedAt":1}""")
+        file.writeText("""{"items":[{"id":"x","title":"예시"}],"pending":{"x":"DONE"},"syncedAt":1,"unknown":1}""")
         assertEquals(ScheduleStatus.DONE, SyncStateFile(file).read().visibleItems.single().status)
     }
 
@@ -300,6 +308,38 @@ class NotionScheduleRepositoryTest {
         repository.addMemo(NewMemo("새 제목", "새 본문"))
         assertEquals(listOf("m-new", "m1"), repository.state.value.memos.map { it.id })
         assertEquals("새 본문", repository.state.value.memos.first().body)
+    }
+
+    @Test
+    fun `메모를 체크하면 바로 보이고 끊겨도 나중에 보낸다`() = runTest {
+        notion.memoSource = "memo1"
+        val first = repository()
+        first.sync()
+        notion.offline = true
+        first.setMemoDone("m1", true)
+        assertEquals(SyncResult.RETRY_LATER, first.sync())
+
+        val reopened = repository()
+        assertTrue(reopened.state.value.visibleMemos.single().isDone)
+        notion.offline = false
+        assertEquals(SyncResult.DONE, reopened.sync())
+        assertEquals(setOf("m1"), notion.doneMemos)
+        assertTrue(reopened.state.value.unsentIds.isEmpty())
+        assertTrue(reopened.state.value.memos.single().isDone)
+    }
+
+    @Test
+    fun `메모를 고치고 지우면 목록에 바로 반영된다`() = runTest {
+        notion.memoSource = "memo1"
+        val repository = repository()
+        repository.sync()
+        repository.loadMemo("m1")
+        repository.updateMemo(repository.state.value.memos.single(), NewMemo("고친 제목", "본문"))
+        assertEquals("고친 제목", repository.state.value.memos.single().title)
+
+        repository.deleteMemo("m1")
+        assertTrue(repository.state.value.memos.isEmpty())
+        assertTrue(notion.memos.isEmpty())
     }
 
     @Test

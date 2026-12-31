@@ -12,6 +12,7 @@ import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
+import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
@@ -82,7 +83,7 @@ data class WidgetContent(
 
 private fun Context.widgetContent(): Flow<WidgetContent> =
     combine(scheduleApp.connections.connection, scheduleApp.notion.state) { connection, state ->
-        WidgetContent(connection != null, state.visibleItems, state.memos, state.memoSourceId != null, state.error)
+        WidgetContent(connection != null, state.visibleItems, state.visibleMemos, state.memoSourceId != null, state.error)
     }
 
 class ScheduleWidget(
@@ -126,6 +127,13 @@ class SetDoneAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val id = parameters[ItemId] ?: return
         context.scheduleApp.notion.setDone(id, parameters[Done] ?: return)
+    }
+}
+
+class SetMemoDoneAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val id = parameters[ItemId] ?: return
+        context.scheduleApp.notion.setMemoDone(id, parameters[Done] ?: return)
     }
 }
 
@@ -185,7 +193,12 @@ private fun Widget(content: WidgetContent, tab: ScheduleTab, today: LocalDate) {
                 !content.memosShared -> Message(context.getString(R.string.memo_not_shared))
                 content.memos.isEmpty() -> Message(context.getString(R.string.memo_empty))
                 else -> LazyColumn(GlanceModifier.fillMaxWidth().defaultWeight().padding(top = 4.dp)) {
-                    items(content.memos) { MemoRow(it) }
+                    val (done, open) = content.memos.partition { it.isDone }
+                    items(open) { MemoRow(it) }
+                    if (done.isNotEmpty()) {
+                        item { SectionHeading(context.getString(R.string.section_done, done.size)) }
+                        items(done) { MemoRow(it) }
+                    }
                 }
             }
         } else if (rows.isEmpty()) {
@@ -233,7 +246,7 @@ private fun Tabs(content: WidgetContent, selected: ScheduleTab, today: LocalDate
             val on = tab == selected
             val name = context.getString(title)
             val left = if (tab == ScheduleTab.MEMO) {
-                content.memos.size
+                content.memos.count { !it.isDone }
             } else {
                 itemsIn(tab, content.items, today).count { !it.isDone }
             }
@@ -276,24 +289,75 @@ private fun Message(text: String) {
 }
 
 @Composable
+private fun SectionHeading(text: String) {
+    Text(
+        text = text,
+        style = TextStyle(color = WidgetColors.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium),
+        modifier = GlanceModifier.padding(start = 4.dp, top = 14.dp, bottom = 4.dp),
+    )
+}
+
+@Composable
+private fun DoneCheckBox(title: String, done: Boolean, onChange: Action) {
+    val context = LocalContext.current
+    CheckBox(
+        checked = done,
+        onCheckedChange = onChange,
+        colors = CheckboxDefaults.colors(
+            checkedColor = WidgetColors.ink,
+            uncheckedColor = WidgetColors.ink,
+        ),
+        modifier = GlanceModifier.semantics {
+            contentDescription = context.getString(
+                if (done) R.string.widget_undo_done else R.string.widget_mark_done,
+                title,
+            )
+        },
+    )
+}
+
+@Composable
+private fun RowTitle(title: String, done: Boolean) {
+    Text(
+        text = title,
+        maxLines = 2,
+        style = TextStyle(
+            color = if (done) WidgetColors.muted else WidgetColors.ink,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Medium,
+            textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
+        ),
+    )
+}
+
+@Composable
 private fun MemoRow(memo: Memo) {
-    Column(
-        GlanceModifier
-            .fillMaxWidth()
-            .clickable(actionStartActivity<MainActivity>(actionParametersOf(OpenMemo to memo.id))),
-    ) {
-        Column(GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp)) {
-            Text(
-                text = memo.title,
-                maxLines = 2,
-                style = TextStyle(color = WidgetColors.ink, fontSize = 16.sp, fontWeight = FontWeight.Medium),
+    Column(GlanceModifier.fillMaxWidth()) {
+        Row(
+            modifier = GlanceModifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DoneCheckBox(
+                title = memo.title,
+                done = memo.isDone,
+                onChange = actionRunCallback<SetMemoDoneAction>(
+                    actionParametersOf(ItemId to memo.id, Done to !memo.isDone),
+                ),
             )
-            Text(
-                text = memo.created.format(DayFormat),
-                maxLines = 1,
-                style = TextStyle(color = WidgetColors.muted, fontSize = 13.sp),
-                modifier = GlanceModifier.padding(top = 3.dp),
-            )
+            Column(
+                GlanceModifier
+                    .defaultWeight()
+                    .padding(start = 6.dp)
+                    .clickable(actionStartActivity<MainActivity>(actionParametersOf(OpenMemo to memo.id))),
+            ) {
+                RowTitle(memo.title, memo.isDone)
+                Text(
+                    text = memo.created.format(DayFormat),
+                    maxLines = 1,
+                    style = TextStyle(color = WidgetColors.muted, fontSize = 13.sp),
+                    modifier = GlanceModifier.padding(top = 3.dp),
+                )
+            }
         }
         Box(GlanceModifier.fillMaxWidth().height(1.dp).background(WidgetColors.divider)) {}
     }
@@ -301,28 +365,18 @@ private fun MemoRow(memo: Memo) {
 
 @Composable
 private fun ItemRow(item: ScheduleItem, today: LocalDate) {
-    val context = LocalContext.current
     Column(GlanceModifier.fillMaxWidth()) {
         Row(
             modifier = GlanceModifier.fillMaxWidth().padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             DayColumn(item.start)
-            CheckBox(
-                checked = item.isDone,
-                onCheckedChange = actionRunCallback<SetDoneAction>(
+            DoneCheckBox(
+                title = item.title,
+                done = item.isDone,
+                onChange = actionRunCallback<SetDoneAction>(
                     actionParametersOf(ItemId to item.id, Done to !item.isDone),
                 ),
-                colors = CheckboxDefaults.colors(
-                    checkedColor = WidgetColors.ink,
-                    uncheckedColor = WidgetColors.ink,
-                ),
-                modifier = GlanceModifier.semantics {
-                    contentDescription = context.getString(
-                        if (item.isDone) R.string.widget_undo_done else R.string.widget_mark_done,
-                        item.title,
-                    )
-                },
             )
             Column(
                 GlanceModifier
@@ -330,16 +384,7 @@ private fun ItemRow(item: ScheduleItem, today: LocalDate) {
                     .padding(start = 6.dp)
                     .clickable(actionStartActivity<MainActivity>()),
             ) {
-                Text(
-                    text = item.title,
-                    maxLines = 2,
-                    style = TextStyle(
-                        color = if (item.isDone) WidgetColors.muted else WidgetColors.ink,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium,
-                        textDecoration = if (item.isDone) TextDecoration.LineThrough else TextDecoration.None,
-                    ),
-                )
+                RowTitle(item.title, item.isDone)
                 Details(item, today)
             }
         }

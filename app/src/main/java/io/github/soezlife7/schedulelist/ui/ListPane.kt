@@ -63,6 +63,7 @@ fun ListPane(
     highlightedId: String?,
     onSelect: (ScheduleItem) -> Unit,
     onSelectMemo: (Memo) -> Unit,
+    onMemoDoneChange: (Memo, Boolean) -> Unit,
     onDoneChange: (ScheduleItem, Boolean) -> Unit,
     onRefresh: (() -> Unit)?,
     onConnect: () -> Unit,
@@ -102,13 +103,24 @@ fun ListPane(
                 }
             }
             if (tab == ScheduleTab.MEMO) {
-                items(memos, key = { it.id }) { memo ->
-                    MemoCard(memo, highlighted = memo.id == highlightedId, onClick = { onSelectMemo(memo) })
+                val card: @Composable (Memo) -> Unit = { memo ->
+                    MemoCard(
+                        memo = memo,
+                        highlighted = memo.id == highlightedId,
+                        onClick = { onSelectMemo(memo) },
+                        onDoneChange = { onMemoDoneChange(memo, it) },
+                    )
+                }
+                val (done, open) = memos.partition { it.isDone }
+                items(open, key = { it.id }) { card(it) }
+                if (done.isNotEmpty()) {
+                    item(key = "done") { SectionHeading(stringResource(R.string.section_done, done.size)) }
+                    items(done, key = { it.id }) { card(it) }
                 }
             }
             days(rows, today, row)
             if (later.isNotEmpty()) {
-                item(key = "later") { LaterHeading() }
+                item(key = "later") { SectionHeading(stringResource(R.string.section_later)) }
                 // 다른 달의 날짜가 섞이므로 날짜 칸에 달도 적는다.
                 days(later, today, row, showMonth = true)
             }
@@ -173,7 +185,7 @@ private fun Tabs(
         TabTitles.forEach { (tab, title) ->
             val on = tab == selected
             val name = stringResource(title)
-            val count = if (tab == ScheduleTab.MEMO) memos.size else itemsIn(tab, items, today).size
+            val count = if (tab == ScheduleTab.MEMO) memos.count { !it.isDone } else itemsIn(tab, items, today).size
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -197,9 +209,9 @@ private fun Tabs(
 }
 
 @Composable
-private fun LaterHeading() {
+private fun SectionHeading(text: String) {
     Text(
-        text = stringResource(R.string.section_later),
+        text = text,
         color = palette.muted,
         fontSize = 14.sp,
         lineHeight = 20.sp,

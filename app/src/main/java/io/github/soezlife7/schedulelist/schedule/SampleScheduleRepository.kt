@@ -44,6 +44,15 @@ class SampleScheduleRepository(private val today: LocalDate = LocalDate.now()) :
         return memo
     }
 
+    override suspend fun setMemoDone(id: String, done: Boolean) =
+        memoState.update { memos -> memos.map { if (it.id == id) it.copy(isDone = done) else it } }
+
+    override suspend fun updateMemo(old: Memo, new: NewMemo) = memoState.update { memos ->
+        memos.map { if (it.id == old.id) it.copy(title = new.title, body = new.body) else it }
+    }
+
+    override suspend fun deleteMemo(id: String) = memoState.update { memos -> memos.filter { it.id != id } }
+
     private fun change(id: String, change: (ScheduleItem) -> ScheduleItem) =
         state.update { items -> items.map { if (it.id == id) change(it) else it } }
 }
@@ -51,6 +60,7 @@ class SampleScheduleRepository(private val today: LocalDate = LocalDate.now()) :
 private fun sampleMemos(today: LocalDate) = listOf(
     Memo("m1", "예시: 책에서 본 문장", today, body = "천천히 가도 멈추지 않으면 된다.\n\n• 다음에 읽을 책 찾기\n• 친구에게 빌려주기"),
     Memo("m2", "예시: 선물 아이디어", today.minusDays(4), body = "머그컵이나 작은 화분"),
+    Memo("m3", "예시: 전시회 이름 찾기", today.minusDays(6), isDone = true, body = ""),
 )
 
 private fun sampleItems(today: LocalDate) = listOf(
