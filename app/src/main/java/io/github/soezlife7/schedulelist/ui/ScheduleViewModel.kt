@@ -11,6 +11,8 @@ import io.github.soezlife7.schedulelist.R
 import io.github.soezlife7.schedulelist.notion.NotionException
 import io.github.soezlife7.schedulelist.notion.ScheduleSource
 import io.github.soezlife7.schedulelist.notion.SyncState
+import io.github.soezlife7.schedulelist.schedule.Memo
+import io.github.soezlife7.schedulelist.schedule.NewMemo
 import io.github.soezlife7.schedulelist.schedule.NewSchedule
 import io.github.soezlife7.schedulelist.schedule.SampleScheduleRepository
 import io.github.soezlife7.schedulelist.schedule.ScheduleItem
@@ -44,6 +46,10 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
         .flatMapLatest { if (it == null) sample.items else app.notion.items }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val memos: StateFlow<List<Memo>> = connection
+        .flatMapLatest { if (it == null) sample.memos else app.notion.memos }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     /**
      * 토큰은 화면이 접히거나 펼쳐져도 남아야 해서 여기에 둔다.
      * rememberSaveable은 화면 상태와 함께 시스템에 저장되므로 토큰에 쓰지 않는다.
@@ -74,6 +80,20 @@ class ScheduleViewModel(application: Application) : AndroidViewModel(application
 
     fun add(new: NewSchedule, onSaved: (ScheduleItem) -> Unit) = run(offline = R.string.add_unknown) {
         onSaved(repository.add(new))
+    }
+
+    fun addMemo(new: NewMemo, onSaved: (Memo) -> Unit) = run(offline = R.string.add_unknown) {
+        onSaved(repository.addMemo(new))
+    }
+
+    /** 본문을 받지 못했으면 그 이유를 돌려준다. */
+    suspend fun loadMemo(id: String): String? = try {
+        repository.loadMemo(id)
+        null
+    } catch (e: NotionException) {
+        e.message
+    } catch (_: IOException) {
+        app.getString(R.string.connect_offline)
     }
 
     fun findSources(onConnected: () -> Unit) = run(offline = R.string.connect_offline) {

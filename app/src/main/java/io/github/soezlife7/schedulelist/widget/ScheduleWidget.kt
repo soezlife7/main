@@ -51,6 +51,7 @@ import androidx.glance.text.TextDecoration
 import androidx.glance.text.TextStyle
 import io.github.soezlife7.schedulelist.MainActivity
 import io.github.soezlife7.schedulelist.R
+import io.github.soezlife7.schedulelist.schedule.Memo
 import io.github.soezlife7.schedulelist.schedule.ScheduleItem
 import io.github.soezlife7.schedulelist.schedule.ScheduleTab
 import io.github.soezlife7.schedulelist.schedule.daysLate
@@ -73,12 +74,15 @@ import kotlinx.coroutines.flow.first
 data class WidgetContent(
     val connected: Boolean,
     val items: List<ScheduleItem> = emptyList(),
+    val memos: List<Memo> = emptyList(),
+    /** 노션의 메모를 연결에 공유하지 않았으면 false */
+    val memosShared: Boolean = true,
     val error: String? = null,
 )
 
 private fun Context.widgetContent(): Flow<WidgetContent> =
     combine(scheduleApp.connections.connection, scheduleApp.notion.state) { connection, state ->
-        WidgetContent(connection != null, state.visibleItems, state.error)
+        WidgetContent(connection != null, state.visibleItems, state.memos, state.memoSourceId != null, state.error)
     }
 
 class ScheduleWidget(
@@ -115,6 +119,8 @@ private val TabName = ActionParameters.Key<String>("tab")
 private val ItemId = ActionParameters.Key<String>("item-id")
 private val Done = ActionParameters.Key<Boolean>("done")
 private val OpenAdd = ActionParameters.Key<Boolean>(MainActivity.EXTRA_ADD)
+private val OpenAddMemo = ActionParameters.Key<Boolean>(MainActivity.EXTRA_ADD_MEMO)
+private val OpenMemo = ActionParameters.Key<String>(MainActivity.EXTRA_MEMO_ID)
 
 class SetDoneAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
@@ -157,13 +163,14 @@ private fun Widget(content: WidgetContent, tab: ScheduleTab, today: LocalDate) {
             .background(WidgetColors.background)
             .padding(start = 16.dp, top = 16.dp, end = 16.dp),
     ) {
-        Header(today, canAdd = content.connected)
+        val inMemos = tab == ScheduleTab.MEMO
+        Header(today, inMemos, canAdd = content.connected && (!inMemos || content.memosShared))
         if (!content.connected) {
             Message(context.getString(R.string.widget_connect))
             return@Column
         }
         Spacer(GlanceModifier.height(10.dp))
-        Tabs(content.items, tab, today)
+        Tabs(content, tab, today)
         content.error?.let {
             Text(
                 text = it,
@@ -173,7 +180,15 @@ private fun Widget(content: WidgetContent, tab: ScheduleTab, today: LocalDate) {
             )
         }
         val rows = itemsIn(tab, content.items, today)
-        if (rows.isEmpty()) {
+        if (inMemos) {
+            when {
+                !content.memosShared -> Message(context.getString(R.string.memo_not_shared))
+                content.memos.isEmpty() -> Message(context.getString(R.string.memo_empty))
+                else -> LazyColumn(GlanceModifier.fillMaxWidth().defaultWeight().padding(top = 4.dp)) {
+                    items(content.memos) { MemoRow(it) }
+                }
+            }
+        } else if (rows.isEmpty()) {
             Message(context.getString(R.string.widget_empty))
         } else {
             LazyColumn(GlanceModifier.fillMaxWidth().defaultWeight().padding(top = 4.dp)) {
@@ -184,7 +199,7 @@ private fun Widget(content: WidgetContent, tab: ScheduleTab, today: LocalDate) {
 }
 
 @Composable
-private fun Header(today: LocalDate, canAdd: Boolean) {
+private fun Header(today: LocalDate, inMemos: Boolean, canAdd: Boolean) {
     val context = LocalContext.current
     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
@@ -199,8 +214,10 @@ private fun Header(today: LocalDate, canAdd: Boolean) {
         if (canAdd) {
             CircleIconButton(
                 imageProvider = ImageProvider(R.drawable.ic_add),
-                contentDescription = context.getString(R.string.add),
-                onClick = actionStartActivity<MainActivity>(actionParametersOf(OpenAdd to true)),
+                contentDescription = context.getString(if (inMemos) R.string.add_memo else R.string.add),
+                onClick = actionStartActivity<MainActivity>(
+                    actionParametersOf((if (inMemos) OpenAddMemo else OpenAdd) to true),
+                ),
                 backgroundColor = WidgetColors.ink,
                 contentColor = WidgetColors.onInk,
             )
@@ -209,15 +226,25 @@ private fun Header(today: LocalDate, canAdd: Boolean) {
 }
 
 @Composable
-private fun Tabs(items: List<ScheduleItem>, selected: ScheduleTab, today: LocalDate) {
+private fun Tabs(content: WidgetContent, selected: ScheduleTab, today: LocalDate) {
     val context = LocalContext.current
     Row(GlanceModifier.fillMaxWidth().background(WidgetColors.track).cornerRadius(16.dp).padding(4.dp)) {
         TabTitles.forEach { (tab, title) ->
             val on = tab == selected
-            val left = itemsIn(tab, items, today).count { !it.isDone }
+            val name = context.getString(title)
+            val left = if (tab == ScheduleTab.MEMO) {
+                content.memos.size
+            } else {
+                itemsIn(tab, content.items, today).count { !it.isDone }
+            }
+            // 가장 긴 탭은 글자 길이만큼 쓰고, 나머지 탭이 남은 너비를 똑같이 나눈다.
+            val width = if (tab == ScheduleTab.NO_DATE) {
+                GlanceModifier.padding(horizontal = 8.dp)
+            } else {
+                GlanceModifier.defaultWeight()
+            }
             Box(
-                modifier = GlanceModifier
-                    .defaultWeight()
+                modifier = width
                     .height(44.dp)
                     .cornerRadius(12.dp)
                     .background(if (on) WidgetColors.ink else WidgetColors.track)
@@ -225,7 +252,7 @@ private fun Tabs(items: List<ScheduleItem>, selected: ScheduleTab, today: LocalD
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "${context.getString(title)} $left",
+                    text = "$name $left",
                     maxLines = 1,
                     style = TextStyle(
                         color = if (on) WidgetColors.onInk else WidgetColors.ink,
@@ -245,6 +272,30 @@ private fun Message(text: String) {
         contentAlignment = Alignment.Center,
     ) {
         Text(text, style = TextStyle(color = WidgetColors.muted, fontSize = 14.sp))
+    }
+}
+
+@Composable
+private fun MemoRow(memo: Memo) {
+    Column(
+        GlanceModifier
+            .fillMaxWidth()
+            .clickable(actionStartActivity<MainActivity>(actionParametersOf(OpenMemo to memo.id))),
+    ) {
+        Column(GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp)) {
+            Text(
+                text = memo.title,
+                maxLines = 2,
+                style = TextStyle(color = WidgetColors.ink, fontSize = 16.sp, fontWeight = FontWeight.Medium),
+            )
+            Text(
+                text = memo.created.format(DayFormat),
+                maxLines = 1,
+                style = TextStyle(color = WidgetColors.muted, fontSize = 13.sp),
+                modifier = GlanceModifier.padding(top = 3.dp),
+            )
+        }
+        Box(GlanceModifier.fillMaxWidth().height(1.dp).background(WidgetColors.divider)) {}
     }
 }
 

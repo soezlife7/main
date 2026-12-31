@@ -69,6 +69,19 @@ adb shell am start -W -n "$app/.MainActivity" --ez add true
 check folded-add "상태는 할 일로 저장됩니다"
 adb shell input keyevent BACK
 
+# 메모 탭
+check folded-list "메모 2"
+tap folded-list "메모 2"
+check folded-memo "예시: 책에서 본 문장"
+adb shell wm size 1968x2184
+check unfolded-memo "천천히 가도"
+adb shell wm size 1080x2520
+check folded-memo-again "예시: 책에서 본 문장"
+tap folded-memo-again "예시: 책에서 본 문장"
+check folded-memo-detail "천천히 가도"
+adb shell am start -W -n "$app/.MainActivity" --ez add_memo true
+check folded-memo-add "첫 줄이 노션 메모의 제목"
+
 # 화면을 펼치는 동안 앱이 죽었다가 다시 열리지 않았는지 본다.
 test "$pid" = "$(adb shell pidof "$app")"
 

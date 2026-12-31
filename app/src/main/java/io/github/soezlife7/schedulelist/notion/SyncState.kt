@@ -1,6 +1,7 @@
 package io.github.soezlife7.schedulelist.notion
 
 import io.github.soezlife7.schedulelist.schedule.LocalDateSerializer
+import io.github.soezlife7.schedulelist.schedule.Memo
 import io.github.soezlife7.schedulelist.schedule.ScheduleItem
 import io.github.soezlife7.schedulelist.schedule.ScheduleStatus
 import java.io.File
@@ -27,6 +28,9 @@ data class SyncState(
     /** 아직 노션에 보내지 못한 우선순위. null은 비운다는 뜻이다. */
     val pendingPriority: Map<String, String?> = emptyMap(),
     val completed: Map<String, Completed> = emptyMap(),
+    val memos: List<Memo> = emptyList(),
+    /** 노션 "메모" 데이터베이스. 연결에 공유되지 않았거나 아직 찾지 못했으면 null이다. */
+    val memoSourceId: String? = null,
     val syncedAt: Long? = null,
     val error: String? = null,
 ) {

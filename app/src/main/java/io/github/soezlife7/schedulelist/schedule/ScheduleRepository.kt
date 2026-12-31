@@ -17,6 +17,15 @@ interface ScheduleRepository {
 
     /** 저장이 확인된 뒤에 돌아온다. 실패하면 예외를 던진다. */
     suspend fun add(new: NewSchedule): ScheduleItem
+
+    /** 최근에 만든 메모부터 */
+    val memos: Flow<List<Memo>>
+
+    /** 메모 본문을 받아 [memos]에 넣는다. 실패하면 예외를 던진다. */
+    suspend fun loadMemo(id: String)
+
+    /** 저장이 확인된 뒤에 돌아온다. 실패하면 예외를 던진다. */
+    suspend fun addMemo(new: NewMemo): Memo
 }
 
 /** 접거나 펼칠 때 입력하던 내용을 저장해야 해서 Serializable이다. */

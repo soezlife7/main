@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.soezlife7.schedulelist.R
 import io.github.soezlife7.schedulelist.notion.SyncState
+import io.github.soezlife7.schedulelist.schedule.Memo
 import io.github.soezlife7.schedulelist.schedule.ScheduleItem
 import io.github.soezlife7.schedulelist.schedule.ScheduleTab
 import io.github.soezlife7.schedulelist.schedule.homeTab
@@ -62,13 +63,23 @@ private val TwoPaneMinWidth = 600.dp
 /** 시안의 펼친 화면에서 목록이 차지하는 너비 */
 private val ListPaneMaxWidth = 371.dp
 
+/** 위젯에서 앱을 열며 바로 보여 달라고 한 화면 */
+sealed interface OpenRequest {
+    data object AddSchedule : OpenRequest
+    data object AddMemo : OpenRequest
+    data class ShowMemo(val id: String) : OpenRequest
+}
+
+private enum class AddForm { SCHEDULE, MEMO }
+
 @Composable
 fun ScheduleApp(
-    addRequested: Boolean = false,
-    onAddRequestHandled: () -> Unit = {},
+    request: OpenRequest? = null,
+    onRequestHandled: () -> Unit = {},
     viewModel: ScheduleViewModel = viewModel(),
 ) {
     val items by viewModel.items.collectAsStateWithLifecycle()
+    val memos by viewModel.memos.collectAsStateWithLifecycle()
     val connection by viewModel.connection.collectAsStateWithLifecycle()
     val sync by viewModel.syncState.collectAsStateWithLifecycle()
     val resources = LocalResources.current
@@ -91,9 +102,11 @@ fun ScheduleApp(
     // 접거나 펼쳐도 고른 일정과 입력하던 내용이 유지된다.
     var tab by rememberSaveable { mutableStateOf(ScheduleTab.THIS_WEEK) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
-    var adding by rememberSaveable { mutableStateOf(false) }
+    var selectedMemoId by rememberSaveable { mutableStateOf<String?>(null) }
+    var adding by rememberSaveable { mutableStateOf<AddForm?>(null) }
     var connecting by rememberSaveable { mutableStateOf(false) }
     var draft by rememberSaveable { mutableStateOf(emptyDraft(today)) }
+    var memoDraft by rememberSaveable { mutableStateOf("") }
 
     val toasts = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -112,39 +125,56 @@ fun ScheduleApp(
         viewModel.setDone(item.id, done)
         toast(if (done) R.string.toast_done else R.string.toast_undone) { viewModel.setStatus(item.id, item.status) }
     }
-    val startAdding = {
+    val startAdding = { form: AddForm ->
         viewModel.clearForm()
         draft = emptyDraft(today)
+        memoDraft = ""
         connecting = false
-        adding = true
+        adding = form
     }
     val closeForm = {
         viewModel.clearForm()
-        adding = false
+        adding = null
         connecting = false
     }
 
-    LaunchedEffect(addRequested) {
-        if (addRequested) {
-            startAdding()
-            onAddRequestHandled()
+    LaunchedEffect(request) {
+        when (request) {
+            null -> return@LaunchedEffect
+            OpenRequest.AddSchedule -> startAdding(AddForm.SCHEDULE)
+            OpenRequest.AddMemo -> startAdding(AddForm.MEMO)
+            is OpenRequest.ShowMemo -> {
+                closeForm()
+                tab = ScheduleTab.MEMO
+                selectedMemoId = request.id
+            }
         }
+        onRequestHandled()
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(palette.background).safeDrawingPadding()) {
         val twoPane = maxWidth >= TwoPaneMinWidth
         val listWidth = if (twoPane) (maxWidth * 0.47f).coerceAtMost(ListPaneMaxWidth) else maxWidth
         val openItems = items.filter { !it.isDone }
-        val chosen = items.find { it.id == selectedId }
-        // 펼친 화면의 오른쪽이 비지 않도록, 고른 일정이 없으면 오늘 일정이나 목록의 첫 일정을 보여준다.
+        val inMemos = tab == ScheduleTab.MEMO
+        val chosen = items.find { it.id == selectedId }.takeUnless { inMemos }
+        val chosenMemo = memos.find { it.id == selectedMemoId }.takeIf { inMemos }
+        // 펼친 화면의 오른쪽이 비지 않도록, 고른 것이 없으면 오늘 일정이나 목록의 첫 줄을 보여준다.
         val shown = chosen ?: if (twoPane) firstToShow(openItems, tab, today) else null
+        val shownMemo = chosenMemo ?: memos.firstOrNull().takeIf { twoPane && inMemos }
+        val closeDetail = {
+            selectedId = null
+            selectedMemoId = null
+        }
 
-        BackHandler(enabled = !twoPane && chosen != null) { selectedId = null }
-        BackHandler(enabled = adding || connecting) { closeForm() }
+        BackHandler(enabled = !twoPane && (chosen != null || chosenMemo != null)) { closeDetail() }
+        BackHandler(enabled = adding != null || connecting) { closeForm() }
 
         val list: @Composable (Modifier) -> Unit = { modifier ->
             ListPane(
                 openItems = openItems,
+                memos = memos,
+                memosShared = connection == null || sync.memoSourceId != null,
                 today = today,
                 notice = if (connection == null) {
                     Notice(stringResource(R.string.sample_notice), isError = false)
@@ -153,19 +183,40 @@ fun ScheduleApp(
                 },
                 tab = tab,
                 onTabChange = { tab = it },
-                highlightedId = shown?.id.takeIf { twoPane && !adding },
+                highlightedId = (shown?.id ?: shownMemo?.id).takeIf { twoPane && adding == null },
                 onSelect = {
                     closeForm()
                     selectedId = it.id
                 },
+                onSelectMemo = {
+                    closeForm()
+                    selectedMemoId = it.id
+                },
                 onDoneChange = setDone,
                 onRefresh = if (connection == null) null else viewModel::refresh,
                 onConnect = { connecting = true },
-                onAdd = startAdding,
+                onAdd = { startAdding(if (inMemos) AddForm.MEMO else AddForm.SCHEDULE) },
                 modifier = modifier,
             )
         }
-        val add: @Composable (Modifier) -> Unit = { modifier ->
+        val addMemo: @Composable (Modifier) -> Unit = { modifier ->
+            AddMemoPane(
+                text = memoDraft,
+                onTextChange = { memoDraft = it },
+                busy = viewModel.busy,
+                message = viewModel.message,
+                onSave = { new ->
+                    viewModel.addMemo(new) { saved ->
+                        closeForm()
+                        tab = ScheduleTab.MEMO
+                        selectedMemoId = saved.id.takeIf { twoPane }
+                        toast(R.string.toast_memo_added)
+                    }
+                },
+                modifier = modifier,
+            )
+        }
+        val addSchedule: @Composable (Modifier) -> Unit = { modifier ->
             AddPane(
                 draft = draft,
                 onDraftChange = { draft = it },
@@ -183,6 +234,9 @@ fun ScheduleApp(
                 },
                 modifier = modifier,
             )
+        }
+        val memoDetail: @Composable (Memo, Modifier) -> Unit = { memo, modifier ->
+            MemoDetailPane(memo, viewModel::loadMemo, modifier)
         }
         val detail: @Composable (ScheduleItem, Modifier) -> Unit = { item, modifier ->
             DetailPane(
@@ -224,14 +278,18 @@ fun ScheduleApp(
                         .padding(start = 24.dp, top = 32.dp, end = 24.dp, bottom = 24.dp),
                 ) {
                     when {
-                        adding -> add(Modifier.fillMaxSize())
+                        adding == AddForm.SCHEDULE -> addSchedule(Modifier.fillMaxSize())
+                        adding == AddForm.MEMO -> addMemo(Modifier.fillMaxSize())
                         shown != null -> detail(shown, Modifier.fillMaxSize())
+                        shownMemo != null -> memoDetail(shownMemo, Modifier.fillMaxSize())
                         else -> EmptyDetail()
                     }
                 }
             }
-            adding -> SinglePage(onBack = closeForm) { add(it) }
-            shown != null -> SinglePage(onBack = { selectedId = null }) { detail(shown, it) }
+            adding == AddForm.SCHEDULE -> SinglePage(onBack = closeForm) { addSchedule(it) }
+            adding == AddForm.MEMO -> SinglePage(onBack = closeForm) { addMemo(it) }
+            shown != null -> SinglePage(onBack = closeDetail) { detail(shown, it) }
+            shownMemo != null -> SinglePage(onBack = closeDetail) { memoDetail(shownMemo, it) }
             else -> list(Modifier.fillMaxSize())
         }
 

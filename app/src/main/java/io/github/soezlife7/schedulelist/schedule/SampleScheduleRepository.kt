@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
 /** 노션을 연결하기 전에 화면을 확인하기 위한 가짜 일정. 앱을 다시 켜면 처음 상태로 돌아간다. */
-class SampleScheduleRepository(today: LocalDate = LocalDate.now()) : ScheduleRepository {
+class SampleScheduleRepository(private val today: LocalDate = LocalDate.now()) : ScheduleRepository {
     private val state = MutableStateFlow(sampleItems(today))
 
     override val items: Flow<List<ScheduleItem>> = state
@@ -31,9 +31,27 @@ class SampleScheduleRepository(today: LocalDate = LocalDate.now()) : ScheduleRep
         return item
     }
 
+    private val memoState = MutableStateFlow(sampleMemos(today))
+
+    override val memos: Flow<List<Memo>> = memoState
+
+    /** 예시 메모에는 처음부터 본문이 있다. */
+    override suspend fun loadMemo(id: String) = Unit
+
+    override suspend fun addMemo(new: NewMemo): Memo {
+        val memo = Memo("sample-${UUID.randomUUID()}", new.title, today, body = new.body)
+        memoState.update { listOf(memo) + it }
+        return memo
+    }
+
     private fun change(id: String, change: (ScheduleItem) -> ScheduleItem) =
         state.update { items -> items.map { if (it.id == id) change(it) else it } }
 }
+
+private fun sampleMemos(today: LocalDate) = listOf(
+    Memo("m1", "예시: 책에서 본 문장", today, body = "천천히 가도 멈추지 않으면 된다.\n\n• 다음에 읽을 책 찾기\n• 친구에게 빌려주기"),
+    Memo("m2", "예시: 선물 아이디어", today.minusDays(4), body = "머그컵이나 작은 화분"),
+)
 
 private fun sampleItems(today: LocalDate) = listOf(
     ScheduleItem("1", "예시: 도서관 책 반납", start = today.minusDays(3), priority = "높음", step = "예시 단계"),

@@ -1,5 +1,7 @@
 package io.github.soezlife7.schedulelist.notion
 
+import io.github.soezlife7.schedulelist.schedule.Memo
+import io.github.soezlife7.schedulelist.schedule.NewMemo
 import io.github.soezlife7.schedulelist.schedule.NewSchedule
 import io.github.soezlife7.schedulelist.schedule.ScheduleItem
 import io.github.soezlife7.schedulelist.schedule.ScheduleStatus
@@ -39,6 +41,9 @@ object Props {
     val REQUIRED = mapOf(TITLE to "title", DONE to "checkbox", STATUS to "status", DATE to "date")
 }
 
+/** 앱이 메모로 쓰는 노션 데이터베이스의 이름 */
+const val MEMO_SOURCE_TITLE = "메모"
+
 data class ScheduleSource(val id: String, val title: String)
 
 /** 모든 함수는 네트워크를 기다리므로 메인 스레드에서 부르지 않는다. */
@@ -49,16 +54,110 @@ class NotionClient(
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
 ) {
     /** 연결에 공유된 것 중 일정 데이터베이스의 모양을 갖춘 것을 찾는다. */
-    fun findScheduleSources(): List<ScheduleSource> {
-        val found = pages("POST", "search") {
-            putJsonObject("filter") {
-                put("property", "object")
-                put("value", "data_source")
+    fun findScheduleSources(): List<ScheduleSource> = sharedSources().filter(::looksLikeSchedule).map {
+        ScheduleSource(it.string("id")!!, richText(it["title"]).ifBlank { UNTITLED })
+    }
+
+    /** 연결에 공유된 것 중 이름이 "메모"인 데이터베이스를 찾는다. 공유되지 않았으면 null이다. */
+    fun findMemoSource(): String? = sharedSources()
+        .find { richText(it["title"]).trim() == MEMO_SOURCE_TITLE && !looksLikeSchedule(it) }
+        ?.string("id")
+
+    private fun sharedSources(): List<JsonObject> = pages("POST", "search") {
+        putJsonObject("filter") {
+            put("property", "object")
+            put("value", "data_source")
+        }
+    }
+
+    /** 최근에 만든 메모부터. 본문은 [memoBody]로 따로 받는다. */
+    fun memos(sourceId: String): List<Memo> =
+        pages("POST", "data_sources/$sourceId/query") {
+            putJsonArray("sorts") {
+                addJsonObject {
+                    put("timestamp", "created_time")
+                    put("direction", "descending")
+                }
+            }
+        }.map(::toMemo)
+
+    /** 메모 본문을 읽기 좋은 글로 바꾼다. 글이 아닌 내용은 노션에서 보라고 표시한다. */
+    fun memoBody(pageId: String): String {
+        val lines = mutableListOf<String>()
+        var number = 0
+        var cursor: String? = null
+        do {
+            val query = "page_size=$PAGE_SIZE" + cursor?.let { "&start_cursor=$it" }.orEmpty()
+            val response = request("GET", "blocks/$pageId/children?$query", null)
+            (response["results"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().forEach { block ->
+                val type = block.string("type")
+                number = if (type == "numbered_list_item") number + 1 else 0
+                lines += blockText(block, type, number)
+            }
+            cursor = response.nextCursor()
+        } while (cursor != null)
+        return lines.joinToString("\n").trim('\n')
+    }
+
+    private fun blockText(block: JsonObject, type: String?, number: Int): String {
+        val content = (block[type] as? JsonObject).orEmpty()
+        val text = content["rich_text"]?.let(::richText)
+            ?: return if (type == "divider") "―――" else ONLY_IN_NOTION
+        val line = when (type) {
+            "bulleted_list_item", "toggle" -> "• $text"
+            "numbered_list_item" -> "$number. $text"
+            "to_do" -> if ((content["checked"] as? JsonPrimitive)?.booleanOrNull == true) "☑ $text" else "☐ $text"
+            else -> text
+        }
+        val hasChildren = (block["has_children"] as? JsonPrimitive)?.booleanOrNull == true
+        return if (hasChildren) "$line\n$ONLY_IN_NOTION" else line
+    }
+
+    fun addMemo(sourceId: String, new: NewMemo): Memo {
+        val created = request("POST", "pages", buildJsonObject {
+            putJsonObject("parent") {
+                put("type", "data_source_id")
+                put("data_source_id", sourceId)
+            }
+            putJsonObject("properties") {
+                // 제목 속성은 이름과 상관없이 "title"이라는 ID로 쓸 수 있다.
+                putJsonObject("title") { putText("title", new.title) }
+            }
+            if (new.body.isNotEmpty()) {
+                putJsonArray("children") {
+                    addJsonObject {
+                        put("type", "paragraph")
+                        putJsonObject("paragraph") { putText("rich_text", new.body) }
+                    }
+                }
+            }
+        }, retryServerErrors = false)
+        return toMemo(created).copy(title = new.title, body = new.body)
+    }
+
+    /** 노션은 글 한 조각을 2000자까지만 받으므로 나눠 넣는다. 이모지 가운데는 자르지 않는다. */
+    private fun JsonObjectBuilder.putText(key: String, text: String) {
+        putJsonArray(key) {
+            var from = 0
+            while (from < text.length) {
+                var to = minOf(from + MAX_TEXT, text.length)
+                if (to < text.length && text[to - 1].isHighSurrogate()) to--
+                val part = text.substring(from, to)
+                addJsonObject { putJsonObject("text") { put("content", part) } }
+                from = to
             }
         }
-        return found.filter(::looksLikeSchedule).map {
-            ScheduleSource(it.string("id")!!, richText(it["title"]).ifBlank { "(제목 없음)" })
-        }
+    }
+
+    private fun toMemo(page: JsonObject): Memo {
+        val title = (page["properties"] as? JsonObject).orEmpty().values
+            .firstNotNullOfOrNull { (it as? JsonObject)?.get("title") }
+        return Memo(
+            id = page.string("id") ?: throw unreadable(),
+            title = richText(title).ifBlank { UNTITLED },
+            created = page.string("created_time")?.let(::toLocalDate) ?: throw unreadable(),
+            url = page.string("url"),
+        )
     }
 
     /** 체크도 안 되고 상태도 완료가 아닌 일정 전체. 노션의 "남은 할 일" 보기와 같은 조건이다. */
@@ -162,10 +261,14 @@ class NotionClient(
                 cursor?.let { put("start_cursor", it) }
             })
             (response["results"] as? JsonArray)?.filterIsInstance<JsonObject>()?.let(all::addAll)
-            val more = (response["has_more"] as? JsonPrimitive)?.booleanOrNull == true
-            cursor = if (more) response.string("next_cursor") else null
+            cursor = response.nextCursor()
         } while (cursor != null)
         return all
+    }
+
+    private fun JsonObject.nextCursor(): String? {
+        val more = (this["has_more"] as? JsonPrimitive)?.booleanOrNull == true
+        return if (more) string("next_cursor") else null
     }
 
     /**
@@ -199,7 +302,9 @@ class NotionClient(
         Json.parseToJsonElement(text) as? JsonObject
     } catch (_: SerializationException) {
         null
-    } ?: throw NotionException(NotionException.Kind.TEMPORARY, "노션 응답을 읽지 못했습니다.")
+    } ?: throw unreadable()
+
+    private fun unreadable() = NotionException(NotionException.Kind.TEMPORARY, "노션 응답을 읽지 못했습니다.")
 
     private fun error(response: HttpResponse): NotionException {
         val (kind, message) = when (response.code) {
@@ -220,10 +325,8 @@ class NotionClient(
 
         val date = value(Props.DATE, "date") as? JsonObject
         return ScheduleItem(
-            id = page.string("id") ?: throw NotionException(
-                NotionException.Kind.TEMPORARY, "노션 응답을 읽지 못했습니다.",
-            ),
-            title = richText(value(Props.TITLE, "title")).ifBlank { "(제목 없음)" },
+            id = page.string("id") ?: throw unreadable(),
+            title = richText(value(Props.TITLE, "title")).ifBlank { UNTITLED },
             start = date?.string("start")?.let(::toLocalDate),
             end = date?.string("end")?.let(::toLocalDate),
             status = if ((value(Props.DONE, "checkbox") as? JsonPrimitive)?.booleanOrNull == true) {
@@ -260,6 +363,9 @@ class NotionClient(
          */
         const val API_VERSION = "2026-03-11"
         private const val PAGE_SIZE = 100
+        private const val MAX_TEXT = 2000
+        private const val UNTITLED = "(제목 없음)"
+        private const val ONLY_IN_NOTION = "(노션에서 볼 수 있는 내용이 더 있습니다)"
         private const val MAX_RETRIES = 2
         private const val MAX_WAIT_SECONDS = 10L
     }

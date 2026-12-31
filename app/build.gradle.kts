@@ -16,7 +16,7 @@ android {
         targetSdk = 36
         // Actions 실행 번호를 써서 새 빌드가 항상 더 높은 버전이 되게 한다.
         versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull() ?: 1
-        versionName = "0.3.0"
+        versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

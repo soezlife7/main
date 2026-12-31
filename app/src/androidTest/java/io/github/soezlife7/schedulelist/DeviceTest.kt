@@ -16,6 +16,7 @@ import androidx.glance.appwidget.compose
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.soezlife7.schedulelist.schedule.Memo
 import io.github.soezlife7.schedulelist.schedule.ScheduleItem
 import io.github.soezlife7.schedulelist.schedule.ScheduleStatus
 import io.github.soezlife7.schedulelist.schedule.ScheduleTab
@@ -76,13 +77,14 @@ class DeviceTest {
                 ScheduleItem("4", "예시: 끝낸 일", ScheduleStatus.DONE, start = today),
                 ScheduleItem("5", "예시: 다음 달 일정", start = today.plusDays(30)),
             ),
+            memos = listOf(Memo("m1", "예시: 책에서 본 문장", today), Memo("m2", "예시: 선물 아이디어", today.minusDays(4))),
         )
     }
 
     @Test
     fun widgetStartsOnThisWeek() {
         val texts = render("widget", sample)
-        listOf("이번 주 1", "지연 1", "날짜 없음 1", "예시: 화분 물 주기", "예시: 끝낸 일", "진행 중 · 예시 사업")
+        listOf("메모 2", "이번 주 1", "지연 1", "날짜 없음 1", "예시: 화분 물 주기", "예시: 끝낸 일", "진행 중 · 예시 사업")
             .forEach { assertTrue("$it 이(가) 없음: $texts", it in texts) }
         assertFalse("예시: 도서관 책 반납" in texts)
         assertFalse("예시: 다음 달 일정" in texts)
@@ -99,6 +101,19 @@ class DeviceTest {
     @Test
     fun widgetShowsNoDateTab() {
         assertTrue("예시: 새 요리 배우기" in render("widget-no-date", sample, ScheduleTab.NO_DATE))
+    }
+
+    @Test
+    fun widgetShowsMemoTab() {
+        val texts = render("widget-memo", sample, ScheduleTab.MEMO)
+        listOf("예시: 책에서 본 문장", "예시: 선물 아이디어").forEach { assertTrue("$it 이(가) 없음: $texts", it in texts) }
+        assertFalse("예시: 화분 물 주기" in texts)
+    }
+
+    @Test
+    fun widgetAsksToShareMemos() {
+        val texts = render("widget-memo-not-shared", sample.copy(memos = emptyList(), memosShared = false), ScheduleTab.MEMO)
+        assertTrue(texts.toString(), context.getString(R.string.memo_not_shared) in texts)
     }
 
     @Test

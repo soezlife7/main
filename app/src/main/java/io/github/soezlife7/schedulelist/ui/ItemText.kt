@@ -14,6 +14,7 @@ val DayFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("M월 d일 E", Lo
 val WeekdayFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("E", Locale.KOREAN)
 
 val TabTitles = listOf(
+    ScheduleTab.MEMO to R.string.section_memo,
     ScheduleTab.THIS_WEEK to R.string.section_this_week,
     ScheduleTab.OVERDUE to R.string.section_overdue,
     ScheduleTab.NO_DATE to R.string.section_no_date,
